@@ -1,0 +1,183 @@
+# VietTravel
+
+AI agent for **Vietnam travel planning & route optimization** - usable from a
+mobile-first web app or the CLI.
+
+Two ways to plan: **chat with the agent**, or **draw the trip yourself** on an
+interactive map backed by an offline catalog of Vietnamese places.
+
+Tell it where you want to go (e.g. "Ha Long"), and the agent will:
+
+- Look up check-in spots in the offline places catalog (instant), falling back
+  to live OpenStreetMap when the catalog has nothing
+- Check the weather forecast (Open-Meteo) and give a good/caution/bad verdict
+- Crawl Vietnamese news (VnExpress, Tuoi Tre RSS) and estimate crowding/congestion
+  (holidays, weekends, peak season, news signals)
+- Advise whether to go or propose better dates / alternative locations
+- Build a day-by-day plan and optimize visiting routes (OSRM)
+- Ask clarifying questions when your request is ambiguous
+
+## Architecture
+
+```txt
+Web app (Vite + React + Tailwind)     CLI REPL (Rich UI)
+        |                                     |
+        +----------- JSON event protocol -----+   <- one contract, two frontends
+                        |
+                 FastAPI server (server/)      <- auth check + SSE bridge (web only)
+                        |
+                 Agent module (pure orchestration)  <- no terminal, no auth dependencies
+                 ├── Supervisor loop (function calling)
+                 ├── Guardrails (input relevance/safety, output sanitization)
+                 ├── Sub-agents: Weather Checker, News/Event Crawler
+                 ├── Places catalog (offline JSON, generated from OSM)
+                 └── Tools: place search, places-along-route, geocode, weather,
+                            POI search, route optimizer + geometry, map plans,
+                            news crawler, crowd estimator
+                        |
+                 Supabase  <- auth, trips/plans/route_plans/chat_sessions,
+                              RLS per user
+```
+
+Every agent turn is a stream of typed JSON events (`agent_message`, `weather_card`,
+`traffic_alert`, `plan_card`, `route_card`, `map_card`, `ask_user`, `suggestion`,
+`refusal`).
+The CLI renders them with Rich; the web app streams them over SSE and renders
+React cards. `--json` mode prints the same events to stdout.
+
+**No login is required for the terminal.** Sessions are anonymous and saved locally.
+The web app uses Supabase email/password auth; all rows are RLS-isolated per user.
+
+## Setup
+
+```bash
+python -m venv .venv
+.venv\Scripts\pip install -e .        # Windows; use .venv/bin/pip on Linux
+copy .env.example .env                # then fill in values
+```
+
+`.env` keys:
+
+| Key | Purpose |
+|---|---|
+| `OPENAI_API_KEY` | API key for any OpenAI-compatible provider |
+| `OPENAI_BASE_URL` | e.g. an OpenRouter/Gemini/local endpoint |
+| `OPENAI_MODEL` | model name |
+| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | optional; only for the multi-user web backend |
+### Places dataset (required for the map planner)
+
+The offline catalog is generated from OpenStreetMap, not committed pre-built.
+Run it once:
+
+```bash
+.venv\Scripts\python scripts/build_places_dataset.py --bootstrap-seed  # province centres + bboxes
+.venv\Scripts\python scripts/build_places_dataset.py                   # ~1-2 h, resumable
+```
+
+It is deliberately slow: Overpass is a shared free service, so requests are
+sequential and spaced out. Leave it running, or crawl a few provinces at a time.
+
+It writes `src/viettravel/data/places/` (read by the agent and the API) and
+mirrors it to `web/public/data/places/` (downloaded once by the browser into
+IndexedDB, then usable offline). Interrupted runs resume with `--resume`; a
+single province re-runs with `--provinces <id>`. Expect roughly 3,500 places
+and a ~525 KB search index.
+
+Each province is queried inside its real OSM administrative boundary rather
+than a bounding box - Vietnamese province bboxes overlap enough that a box
+crawl misattributes places wholesale. See `scripts/README.md`.
+
+The province seed lives at `data/seed/provinces.json` and covers Vietnam's 34
+provincial-level units as of the 2025 reorganisation. Every pre-merger province
+name is kept in `aliases`, so searching "Bình Thuận" or "Sa Pa" still resolves,
+and results are attributed to the surviving unit (Phú Quốc appears under An
+Giang, Quy Nhơn under Gia Lai).
+
+### Database setup (required for the web app, optional for CLI)
+
+Run the migrations in `supabase/migrations/` in order against your Supabase
+project (SQL Editor in the dashboard). They create `trips`, `plans`,
+`chat_sessions`, `expenses` and `route_plans`, all with Row Level Security so
+every user only sees their own data.
+
+**Disable email confirmation** (so users sign in immediately after registering):
+Supabase dashboard -> Authentication -> Sign In / Providers -> Email ->
+turn off **"Confirm email"** -> Save.
+
+## Web app
+
+```bash
+# 1. API server (agent + auth bridge)
+.venv\Scripts\uvicorn server.main:app --port 8000
+
+# 2. Frontend
+cd web
+copy .env.example .env        # fill VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY
+npm install
+npm run dev                   # http://localhost:5173
+```
+
+Register an account, create a trip plan from the wizard, and chat with the
+agent - it renders weather cards with go/no-go verdicts, crowd alerts,
+clarifying-question chips, optimized route cards and day-by-day plan cards.
+
+### Map planner
+
+The **Map** tab (`/planner`, or `/planner/:tripId` for a saved trip) is the
+manual counterpart to chat:
+
+1. Pick a starting point: GPS, catalog search, or a pin on the map.
+2. Pick a destination - search covers provinces, cities and places, and is
+   diacritic-blind ("da lat" finds Đà Lạt).
+3. The road between them is drawn via OSRM, and catalog places within the
+   corridor light up along it. The corridor width is adjustable (5-50 km).
+4. Tap places to add or drop them; the route redraws through your selection,
+   inserted in the order you actually meet them. "Tối ưu thứ tự" hands ordering
+   to OSRM's TSP solver instead.
+
+Save it to a trip, or hand it to the agent for a day-by-day plan. The agent can
+read and edit it too (`get_route_plan` / `update_route_plan`), so "drop the
+second stop and add somewhere for lunch" works in chat.
+
+Once the catalog is in IndexedDB, search and place selection keep working with
+no network; routing falls back to dashed straight-line estimates that are
+labelled as such. Map *tiles* still need a connection (there is no service
+worker).
+
+The browser never sees the LLM API key: it authenticates to FastAPI with its
+Supabase JWT; the server verifies the token and persists everything under the
+user's identity so RLS enforces isolation.
+
+## Usage
+
+```bash
+viettravel                    # interactive chat (no login needed)
+viettravel --json chat        # raw JSON events (for piping into a UI)
+viettravel --lang vi chat     # Vietnamese UI
+viettravel --resume <id> chat # resume a previous session
+viettravel plans              # list saved plans (local)
+viettravel plan <id>          # show a saved plan
+viettravel sessions           # list resumable sessions
+```
+
+In-chat commands: `/plans /plan <id> /sessions /lang <en|vi> /help /exit`
+
+Example session:
+
+> You> I want to travel to Ha Long next weekend
+>
+> Agent checks weather -> thunderstorms all weekend (bad), crowds medium (weekend +
+> peak season) -> suggests postponing or switching to Da Nang/Nha Trang/Phu Quoc,
+> then builds a 2-day optimized plan once you confirm.
+
+## Development
+
+```bash
+.venv\Scripts\pip install -e ".[dev]"
+.venv\Scripts\pytest -q
+cd web && npm run build   # typecheck + build frontend
+```
+
+Free data sources used: Open-Meteo, Nominatim, OSRM, Overpass API, OpenStreetMap
+tiles, VnExpress/Tuoi Tre RSS. Place data is OpenStreetMap, licensed ODbL - the
+attribution on the map is required, do not remove it.

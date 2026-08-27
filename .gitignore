@@ -1,0 +1,26 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Web
+web/node_modules/
+web/dist/
+web/.env
+web/*.tsbuildinfo
+
+# Places dataset: generated from OpenStreetMap by scripts/build_places_dataset.py.
+# The curated seed (data/seed/) IS committed; the crawl output is not.
+.cache/
+src/viettravel/data/places/
+web/public/data/places/

@@ -1,0 +1,131 @@
+import { ChevronDown, ChevronUp, GripVertical, Plus, X } from "lucide-react";
+import type { CorridorPlace } from "../../lib/geo";
+import type { RouteStopRef } from "../../lib/types";
+import { kindLabel } from "../map/markers";
+
+interface StopListProps {
+  selected: RouteStopRef[];
+  candidates: CorridorPlace[];
+  onAdd: (place: CorridorPlace) => void;
+  onRemove: (id: string) => void;
+  onMove: (id: string, direction: -1 | 1) => void;
+  optimizeOrder: boolean;
+}
+
+/** Step 4: the stops the user picked, plus what else is near the road.
+ *
+ * Reordering is buttons rather than drag-and-drop: this is a one-handed mobile
+ * surface and HTML5 drag does not work on touch without a dependency.
+ */
+export function StopList({
+  selected,
+  candidates,
+  onAdd,
+  onRemove,
+  onMove,
+  optimizeOrder,
+}: StopListProps) {
+  const selectedIds = new Set(selected.map((s) => s.id));
+  const unselected = candidates.filter((c) => !selectedIds.has(c.id));
+
+  return (
+    <div className="space-y-4 p-4">
+      <section>
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">
+          Điểm dừng đã chọn ({selected.length})
+        </h3>
+        {selected.length === 0 ? (
+          <p className="rounded-lg bg-surface px-3 py-2.5 text-xs text-gray-500">
+            Chạm vào các chấm xám trên bản đồ để thêm điểm dừng dọc đường.
+          </p>
+        ) : (
+          <ul className="space-y-1.5">
+            {selected.map((stop, i) => (
+              <li
+                key={stop.id}
+                className="flex items-center gap-2 rounded-xl border border-blue-100 bg-white px-2.5 py-2"
+              >
+                <span
+                  className="flex size-6 shrink-0 items-center justify-center rounded-full
+                    bg-primary text-[10px] font-semibold text-white"
+                >
+                  {i + 1}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm text-gray-900">{stop.name}</span>
+                  {stop.province && (
+                    <span className="block truncate text-xs text-gray-400">{stop.province}</span>
+                  )}
+                </span>
+                {!optimizeOrder && (
+                  <span className="flex shrink-0 flex-col">
+                    <button
+                      type="button"
+                      aria-label={`Đưa ${stop.name} lên trên`}
+                      disabled={i === 0}
+                      onClick={() => onMove(stop.id, -1)}
+                      className="text-gray-300 hover:text-primary disabled:opacity-30"
+                    >
+                      <ChevronUp className="size-4" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Đưa ${stop.name} xuống dưới`}
+                      disabled={i === selected.length - 1}
+                      onClick={() => onMove(stop.id, 1)}
+                      className="text-gray-300 hover:text-primary disabled:opacity-30"
+                    >
+                      <ChevronDown className="size-4" />
+                    </button>
+                  </span>
+                )}
+                {optimizeOrder && <GripVertical className="size-4 shrink-0 text-gray-200" />}
+                <button
+                  type="button"
+                  aria-label={`Bỏ ${stop.name}`}
+                  onClick={() => onRemove(stop.id)}
+                  className="shrink-0 rounded-lg p-1 text-gray-400 hover:bg-red-50 hover:text-red-600"
+                >
+                  <X className="size-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section>
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-400">
+          Gợi ý dọc đường ({unselected.length})
+        </h3>
+        {unselected.length === 0 ? (
+          <p className="text-xs text-gray-400">
+            Không có địa điểm nào trong bán kính đã chọn. Thử tăng bán kính.
+          </p>
+        ) : (
+          <ul className="space-y-1">
+            {unselected.slice(0, 40).map((place) => (
+              <li key={place.id}>
+                <button
+                  type="button"
+                  onClick={() => onAdd(place)}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left
+                    transition-colors hover:bg-surface active:bg-surface"
+                >
+                  <Plus className="size-4 shrink-0 text-primary" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm text-gray-800">{place.name}</span>
+                    <span className="block truncate text-xs text-gray-400">
+                      {kindLabel(place.kind)} · cách tuyến{" "}
+                      {place.distance_from_route_km.toFixed(1)} km
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
