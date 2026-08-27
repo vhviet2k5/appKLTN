@@ -48,7 +48,14 @@ React cards. `--json` mode prints the same events to stdout.
 **No login is required for the terminal.** Sessions are anonymous and saved locally.
 The web app uses Supabase email/password auth; all rows are RLS-isolated per user.
 
-## Setup
+## Getting Started
+
+This walks through running the full app (API server + web frontend) from a
+fresh clone. You'll need Python 3.11+, Node.js 18+, and a free
+[Supabase](https://supabase.com) project - plus Docker if you use Option A
+below.
+
+### 1. Backend environment
 
 ```bash
 python -m venv .venv
@@ -63,8 +70,9 @@ copy .env.example .env                # then fill in values
 | `OPENAI_API_KEY` | API key for any OpenAI-compatible provider |
 | `OPENAI_BASE_URL` | e.g. an OpenRouter/Gemini/local endpoint |
 | `OPENAI_MODEL` | model name |
-| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | optional; only for the multi-user web backend |
-### Places dataset (required for the map planner)
+| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | required - the API server uses these to verify user auth tokens |
+
+### 2. Places dataset (required for the map planner)
 
 The offline catalog is generated from OpenStreetMap, not committed pre-built.
 Run it once:
@@ -93,7 +101,7 @@ name is kept in `aliases`, so searching "Bình Thuận" or "Sa Pa" still resolve
 and results are attributed to the surviving unit (Phú Quốc appears under An
 Giang, Quy Nhơn under Gia Lai).
 
-### Database setup (required for the web app, optional for CLI)
+### 3. Database setup
 
 Run the migrations in `supabase/migrations/` in order against your Supabase
 project (SQL Editor in the dashboard). They create `trips`, `plans`,
@@ -104,21 +112,51 @@ every user only sees their own data.
 Supabase dashboard -> Authentication -> Sign In / Providers -> Email ->
 turn off **"Confirm email"** -> Save.
 
-## Web app
+### 4. Run it
+
+Two ways to run the API server + web frontend together. Both need steps 1-3
+done first (`.env` filled in, migrations applied).
+
+#### Option A: Docker Compose
 
 ```bash
-# 1. API server (agent + auth bridge)
+docker compose up --build
+```
+
+This builds and runs both containers:
+
+- `api` - the FastAPI server on `http://localhost:8000`, reading `OPENAI_*`
+  and `SUPABASE_*` from the root `.env` (via `env_file`).
+- `web` - the frontend built with Vite and served by nginx on
+  `http://localhost:5173`. It reuses the same `SUPABASE_URL` /
+  `SUPABASE_ANON_KEY` from the root `.env` as build args (Vite needs
+  `VITE_`-prefixed names, so `docker-compose.yml` remaps them) - no separate
+  `web/.env` needed for this path.
+
+Both containers bind-mount the places dataset (`src/viettravel/data/places`
+and `web/public/data/places`) from the host read-only, so if you've already
+generated it (step 2) it's picked up automatically; otherwise the app runs
+fine without it, just without the offline catalog.
+
+Rebuild after dependency or `.env` changes with `docker compose up --build`
+again; `docker compose down` stops both containers.
+
+#### Option B: Run manually
+
+```bash
+# API server
 .venv\Scripts\uvicorn server.main:app --port 8000
 
-# 2. Frontend
+# Frontend (separate terminal)
 cd web
 copy .env.example .env        # fill VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY
 npm install
 npm run dev                   # http://localhost:5173
 ```
 
-Register an account, create a trip plan from the wizard, and chat with the
-agent - it renders weather cards with go/no-go verdicts, crowd alerts,
+With either option running, open `http://localhost:5173`, register an
+account, create a trip plan from the wizard, and chat with the agent - it
+renders weather cards with go/no-go verdicts, crowd alerts,
 clarifying-question chips, optimized route cards and day-by-day plan cards.
 
 ### Map planner
@@ -147,28 +185,6 @@ worker).
 The browser never sees the LLM API key: it authenticates to FastAPI with its
 Supabase JWT; the server verifies the token and persists everything under the
 user's identity so RLS enforces isolation.
-
-## Usage
-
-```bash
-viettravel                    # interactive chat (no login needed)
-viettravel --json chat        # raw JSON events (for piping into a UI)
-viettravel --lang vi chat     # Vietnamese UI
-viettravel --resume <id> chat # resume a previous session
-viettravel plans              # list saved plans (local)
-viettravel plan <id>          # show a saved plan
-viettravel sessions           # list resumable sessions
-```
-
-In-chat commands: `/plans /plan <id> /sessions /lang <en|vi> /help /exit`
-
-Example session:
-
-> You> I want to travel to Ha Long next weekend
->
-> Agent checks weather -> thunderstorms all weekend (bad), crowds medium (weekend +
-> peak season) -> suggests postponing or switching to Da Nang/Nha Trang/Phu Quoc,
-> then builds a 2-day optimized plan once you confirm.
 
 ## Development
 
