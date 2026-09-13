@@ -21,11 +21,13 @@ export function OriginPrompt({
   onDropPin,
   pinMode,
 }: OriginPromptProps) {
+  // No point letting the user tap GPS again when the browser already said no.
+  const gpsUnavailable = geo.status === "unavailable" || geo.status === "denied";
   return (
     <div className="space-y-3 p-4">
       <div>
         <h2 className="text-sm font-semibold text-primary-dark">Bạn xuất phát từ đâu?</h2>
-        <p className="mt-0.5 text-xs text-gray-400">
+        <p className="mt-0.5 text-xs text-gray-500">
           Chọn vị trí hiện tại, tìm theo tên, hoặc chạm lên bản đồ.
         </p>
       </div>
@@ -34,6 +36,8 @@ export function OriginPrompt({
         fullWidth
         size="lg"
         loading={geo.status === "locating"}
+        disabled={gpsUnavailable}
+        title={gpsUnavailable ? "Không dùng được định vị - hãy tìm theo tên hoặc chọn trên bản đồ" : undefined}
         onClick={onUseGps}
         icon={<Crosshair className="size-4" />}
       >

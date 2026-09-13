@@ -54,7 +54,7 @@ export function DestinationSearch({
           onChange={(e) => setQuery(e.target.value)}
           placeholder={placeholder}
           aria-label={title}
-          className="min-w-0 flex-1 bg-transparent py-1.5 text-sm outline-none placeholder:text-gray-400"
+          className="min-w-0 flex-1 bg-transparent py-1.5 text-base outline-none placeholder:text-gray-400"
         />
         <button
           type="button"

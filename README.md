@@ -27,16 +27,27 @@ Web app (Vite + React + Tailwind)     CLI REPL (Rich UI)
                  FastAPI server (server/)      <- auth check + SSE bridge (web only)
                         |
                  Agent module (pure orchestration)  <- no terminal, no auth dependencies
-                 ├── Supervisor loop (function calling)
-                 ├── Guardrails (input relevance/safety, output sanitization)
-                 ├── Sub-agents: Weather Checker, News/Event Crawler
-                 ├── Places catalog (offline JSON, generated from OSM)
-                 └── Tools: place search, places-along-route, geocode, weather,
-                            POI search, route optimizer + geometry, map plans,
-                            news crawler, crowd estimator
+                  ├── Supervisor loop (function calling, budget caps,
+                  │   graceful partials, per-turn checkpoints)
+                  ├── Guardrails (input blocklist + classifier, untrusted-content
+                  │   scanning, output redaction, negative surface)
+                  ├── Approval gate (delete_trip / delete_cost / update_route_plan
+                  │   require a recorded user approval; survives restarts)
+                  ├── Sub-agents: Weather Checker, News/Event Crawler
+                  │   (deterministic pipelines, not LLM loops)
+                  ├── Places catalog (offline JSON, generated from OSM)
+                  ├── LLM gateway (per-role models, timeouts, retries with
+                  │   jitter, circuit breakers, daily cost caps)
+                  └── Tools (registry with risk tiers + idempotency keys):
+                      conditions verdict (weather+crowd), good-weather-window
+                      finder, place search (catalog -> live OSM fallback),
+                      places-along-route, route preview, granular map-plan
+                      edits (add/remove/reorder stops), day plans, trip &
+                      expense management, spending summary
                         |
-                 Supabase  <- auth, trips/plans/route_plans/chat_sessions,
-                              RLS per user
+                 Supabase-style storage  <- SQLite (user-scoped rows):
+                        auth, trips/plans/route_plans/chat_sessions,
+                        tool idempotency, approval audit log
 ```
 
 Every agent turn is a stream of typed JSON events (`agent_message`, `weather_card`,
@@ -70,7 +81,7 @@ copy .env.example .env                # then fill in values
 | `OPENAI_API_KEY` | API key for any OpenAI-compatible provider |
 | `OPENAI_BASE_URL` | e.g. an OpenRouter/Gemini/local endpoint |
 | `OPENAI_MODEL` | model name |
-| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | required - the API server uses these to verify user auth tokens |
+| `DATABASE_PATH` | SQLite database file (default `data/viettravel.db`, created automatically) |
 
 ### 2. Places dataset (required for the map planner)
 
@@ -103,19 +114,16 @@ Giang, Quy Nhơn under Gia Lai).
 
 ### 3. Database setup
 
-Run the migrations in `supabase/migrations/` in order against your Supabase
-project (SQL Editor in the dashboard). They create `trips`, `plans`,
-`chat_sessions`, `expenses` and `route_plans`, all with Row Level Security so
-every user only sees their own data.
-
-**Disable email confirmation** (so users sign in immediately after registering):
-Supabase dashboard -> Authentication -> Sign In / Providers -> Email ->
-turn off **"Confirm email"** -> Save.
+Nothing to do - the app uses a local SQLite file (`data/viettravel.db` by
+default, set `DATABASE_PATH` to change it). The schema (users, auth tokens,
+trips, plans, chat_sessions, expenses, route_plans) is created automatically
+on first start. Every query is scoped to the logged-in user's id, so users
+only ever see their own data.
 
 ### 4. Run it
 
 Two ways to run the API server + web frontend together. Both need steps 1-3
-done first (`.env` filled in, migrations applied).
+done first (`.env` filled in).
 
 #### Option A: Docker Compose
 
@@ -126,12 +134,10 @@ docker compose up --build
 This builds and runs both containers:
 
 - `api` - the FastAPI server on `http://localhost:8000`, reading `OPENAI_*`
-  and `SUPABASE_*` from the root `.env` (via `env_file`).
+  from the root `.env` (via `env_file`), with the SQLite database persisted
+  to `./data` on the host.
 - `web` - the frontend built with Vite and served by nginx on
-  `http://localhost:5173`. It reuses the same `SUPABASE_URL` /
-  `SUPABASE_ANON_KEY` from the root `.env` as build args (Vite needs
-  `VITE_`-prefixed names, so `docker-compose.yml` remaps them) - no separate
-  `web/.env` needed for this path.
+  `http://localhost:5173`.
 
 Both containers bind-mount the places dataset (`src/viettravel/data/places`
 and `web/public/data/places`) from the host read-only, so if you've already
@@ -149,7 +155,7 @@ again; `docker compose down` stops both containers.
 
 # Frontend (separate terminal)
 cd web
-copy .env.example .env        # fill VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY
+copy .env.example .env        # set VITE_API_URL if the API is not on :8000
 npm install
 npm run dev                   # http://localhost:5173
 ```

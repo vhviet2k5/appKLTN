@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -10,6 +12,8 @@ from rich.text import Text
 
 from viettravel.protocol.events import (
     AgentMessage,
+    ApprovalRequest,
+    ApprovalResult,
     AskUser,
     ErrorEvent,
     MapCard,
@@ -21,6 +25,7 @@ from viettravel.protocol.events import (
     TrafficAlert,
     VietTravelEvent,
     WeatherCard,
+    serialize_event,
 )
 
 _VERDICT_STYLE = {"good": "green", "caution": "yellow", "bad": "red"}
@@ -42,6 +47,8 @@ class EventRenderer:
             AskUser: self._ask_user,
             Suggestion: self._suggestion,
             Status: self._status,
+            ApprovalRequest: self._approval_request,
+            ApprovalResult: self._approval_result,
             ErrorEvent: self._error,
             Refusal: self._refusal,
         }
@@ -170,7 +177,23 @@ class EventRenderer:
         self.console.print(Panel(Text.from_markup(body), title="Suggestion", border_style="blue"))
 
     def _status(self, e: Status) -> None:
-        self.console.print(f"[dim]… {e.message}[/]")
+        suffix = f" [dim]({e.reason})[/]" if e.reason else ""
+        self.console.print(f"[dim]… {e.message}{suffix}[/]")
+
+    def _approval_request(self, e: ApprovalRequest) -> None:
+        args = json.dumps(e.args, ensure_ascii=False) if e.args else "{}"
+        body = f"[bold]{e.tool}[/]\n[dim]{args}[/]\n\n{e.effect}"
+        if not e.reversible:
+            body += "\n[red]This cannot be undone.[/]"
+        self.console.print(
+            Panel(Text.from_markup(body), title="[bold red]Approval required[/]", border_style="red")
+        )
+
+    def _approval_result(self, e: ApprovalResult) -> None:
+        style = {"approved": "green", "rejected": "red", "cancelled": "yellow", "expired": "yellow"}.get(
+            e.decision, "white"
+        )
+        self.console.print(f"[{style}]✓ {e.tool}: {e.decision}[/]")
 
     def _error(self, e: ErrorEvent) -> None:
         self.console.print(f"[bold red]Error ({e.code})[/]: {e.message}")
@@ -180,8 +203,6 @@ class EventRenderer:
 
     def render_raw_json(self, event: VietTravelEvent) -> None:
         """Emit the raw JSON line (for piping/logging/web integration)."""
-        from viettravel.protocol.events import serialize_event
-        import json
         import sys
 
         sys.stdout.write(json.dumps(serialize_event(event), ensure_ascii=False) + "\n")

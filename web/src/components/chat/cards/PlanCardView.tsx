@@ -1,9 +1,11 @@
-import { CalendarDays, ChevronDown, Lightbulb, MapPin } from "lucide-react";
+import { CalendarDays, ChevronDown, Lightbulb, MapPin, SquareArrowOutUpRight } from "lucide-react";
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Card } from "../../ui";
 import type { PlanCardEvent } from "../../../lib/types";
 
 export function PlanCardView({ event }: { event: PlanCardEvent }) {
+  const navigate = useNavigate();
   return (
     <div className="w-full rounded-2xl border border-blue-200 bg-white p-4">
       <div className="mb-1 flex items-center gap-2">
@@ -29,6 +31,16 @@ export function PlanCardView({ event }: { event: PlanCardEvent }) {
             ))}
           </ul>
         </div>
+      )}
+      {event.trip_id && (
+        <button
+          onClick={() => navigate(`/trips/${event.trip_id}`)}
+          className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border
+            border-blue-200 bg-blue-50/50 px-3 py-2 text-xs font-semibold text-blue-800
+            transition-colors hover:bg-primary hover:text-white"
+        >
+          <SquareArrowOutUpRight className="size-3.5" /> Xem chuyến đi
+        </button>
       )}
     </div>
   );

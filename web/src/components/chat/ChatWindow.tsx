@@ -1,12 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
-import { sendAnswer, streamChat } from "../../lib/api";
-import type { AskUserEvent, ChatEvent } from "../../lib/types";
+import { ArrowDown, History, Loader2, MessageSquarePlus } from "lucide-react";
+import {
+  fetchChatTranscript,
+  listChatSessions,
+  sendAnswer,
+  streamChat,
+} from "../../lib/api";
+import type { AskUserEvent, ChatEvent, ChatSessionMeta } from "../../lib/types";
 import { ChatInputBar } from "./ChatInput";
 import { EventRenderer } from "./EventRenderer";
-import { MessageBubble } from "./MessageBubble";
+import { MessageBubble, QuestionBubble } from "./MessageBubble";
+import { AskUserCard } from "./cards/AskUserCard";
 
-type Item = { kind: "event"; event: ChatEvent } | { kind: "user"; text: string };
+type Item =
+  | { kind: "event"; event: ChatEvent }
+  | { kind: "user"; text: string }
+  | { kind: "assistant"; text: string }
+  | { kind: "divider"; label: string }
+  | { kind: "note"; text: string };
 
 interface ChatWindowProps {
   tripId?: string | null;
@@ -14,38 +25,267 @@ interface ChatWindowProps {
   seedMessage?: string | null;
 }
 
+/** localStorage key holding the active conversation id for a trip context. */
+const sessionKey = (tripId: string | null) => `vt.chat.session.${tripId ?? "main"}`;
+/** localStorage key holding the rendered conversation so cards and pending
+ *  questions survive a page refresh (the server transcript is text-only). */
+const logKey = (tripId: string | null) => `vt.chat.log.${tripId ?? "main"}`;
+const MAX_LOG_ITEMS = 80;
+
+type StoredItem =
+  | { k: "event"; e: ChatEvent }
+  | { k: "user"; t: string }
+  | { k: "assistant"; t: string }
+  | { k: "div"; l: string }
+  | { k: "note"; t: string };
+
+interface StoredLog {
+  sessionId: string | null;
+  pendingAsk: AskUserEvent | null;
+  items: StoredItem[];
+}
+
+function toStored(item: Item): StoredItem {
+  switch (item.kind) {
+    case "event":
+      return { k: "event", e: item.event };
+    case "user":
+      return { k: "user", t: item.text };
+    case "assistant":
+      return { k: "assistant", t: item.text };
+    case "divider":
+      return { k: "div", l: item.label };
+    case "note":
+      return { k: "note", t: item.text };
+  }
+}
+
+function fromStored(s: StoredItem): Item {
+  switch (s.k) {
+    case "event":
+      return { kind: "event", event: s.e };
+    case "user":
+      return { kind: "user", text: s.t };
+    case "assistant":
+      return { kind: "assistant", text: s.t };
+    case "div":
+      return { kind: "divider", label: s.l };
+    case "note":
+      return { kind: "note", text: s.t };
+  }
+}
+
+const SUGGESTIONS = ["2 ngày ở Hạ Long cuối tuần sau", "Đi biển, bờ biển nào đẹp tháng này?"];
+
 export function ChatWindow({ tripId = null, seedMessage = null }: ChatWindowProps) {
   const [items, setItems] = useState<Item[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<ChatSessionMeta[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [pendingAsk, setPendingAsk] = useState<AskUserEvent | null>(null);
+  const [answering, setAnswering] = useState(false);
+  const [askError, setAskError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failedMessage, setFailedMessage] = useState<string | null>(null);
+  const [pinned, setPinned] = useState(true);
+  const [hydrated, setHydrated] = useState(false);
   const seededRef = useRef(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const restoredRef = useRef(false);
+  const sessionIdRef = useRef<string | null>(null);
+  const itemsRef = useRef<Item[]>([]);
+  const pendingAskRef = useRef<AskUserEvent | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [items, streaming]);
+    itemsRef.current = items;
+  }, [items]);
+
+  useEffect(() => {
+    pendingAskRef.current = pendingAsk;
+  }, [pendingAsk]);
+
+  const rememberSession = useCallback(
+    (id: string | null) => {
+      sessionIdRef.current = id;
+      setSessionId(id);
+      if (id) localStorage.setItem(sessionKey(tripId), id);
+      else localStorage.removeItem(sessionKey(tripId));
+    },
+    [tripId]
+  );
+
+  // Restore the conversation once on mount. The local event log wins over the
+  // server transcript because it keeps cards and pending questions.
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    if (seedMessage) {
+      setHydrated(true);
+      return;
+    }
+    let localLog: StoredLog | null = null;
+    const raw = localStorage.getItem(logKey(tripId));
+    if (raw) {
+      try {
+        localLog = JSON.parse(raw) as StoredLog;
+      } catch {
+        localLog = null;
+      }
+    }
+    (async () => {
+      if (localLog && localLog.items.length > 0) {
+        setItems(localLog.items.map(fromStored));
+        if (localLog.sessionId) rememberSession(localLog.sessionId);
+        if (localLog.pendingAsk) setPendingAsk(localLog.pendingAsk);
+        setHydrated(true);
+      } else {
+        const saved = localStorage.getItem(sessionKey(tripId));
+        if (saved) {
+          try {
+            const t = await fetchChatTranscript(saved);
+            if (t.messages.length > 0) {
+              setItems([
+                { kind: "divider", label: "Cuộc trò chuyện trước" },
+                ...t.messages.map((m) => ({ kind: m.role, text: m.text } as Item)),
+              ]);
+              rememberSession(t.session_id);
+            }
+          } catch {
+            localStorage.removeItem(sessionKey(tripId));
+          }
+        }
+        setHydrated(true);
+      }
+      // History list for the dropdown; not needed for hydration.
+      try {
+        setSessions(await listChatSessions());
+      } catch {
+        /* history list is optional */
+      }
+    })();
+  }, [tripId, rememberSession, seedMessage]);
+
+  // Persist the rendered conversation after hydration so a refresh restores it.
+  useEffect(() => {
+    if (!hydrated) return;
+    const log: StoredLog = {
+      sessionId,
+      pendingAsk,
+      items: items.slice(-MAX_LOG_ITEMS).map(toStored),
+    };
+    try {
+      localStorage.setItem(logKey(tripId), JSON.stringify(log));
+    } catch {
+      /* storage full - the server transcript remains the fallback */
+    }
+  }, [hydrated, items, pendingAsk, sessionId, tripId]);
+
+  // Keep the view glued to the bottom only while the user is already there;
+  // scrolling up to reread is never fought by the next streamed event.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && pinned) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [items, streaming, pendingAsk, pinned]);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setPinned(el.scrollHeight - el.scrollTop - el.clientHeight < 140);
+  }, []);
+
+  const scrollToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    setPinned(true);
+  }, []);
+
+  // Close the history dropdown on Escape.
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHistoryOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [historyOpen]);
+
+  const startNewConversation = useCallback(() => {
+    setItems([]);
+    setPendingAsk(null);
+    setAskError(null);
+    setError(null);
+    setFailedMessage(null);
+    setHistoryOpen(false);
+    rememberSession(null);
+  }, [rememberSession]);
+
+  const openSession = useCallback(
+    async (id: string) => {
+      setHistoryOpen(false);
+      setPendingAsk(null);
+      setAskError(null);
+      setError(null);
+      setFailedMessage(null);
+      try {
+        const t = await fetchChatTranscript(id);
+        setItems([
+          { kind: "divider", label: "Cuộc trò chuyện trước" },
+          ...t.messages.map((m) => ({ kind: m.role, text: m.text } as Item)),
+        ]);
+        rememberSession(t.session_id);
+      } catch {
+        setError("Không thể tải cuộc trò chuyện này.");
+      }
+    },
+    [rememberSession]
+  );
 
   const runStream = useCallback(
     async (message: string) => {
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const startLen = itemsRef.current.length;
       setItems((prev) => [...prev, { kind: "user", text: message }]);
       setStreaming(true);
       setError(null);
-      await streamChat(message, sessionId, tripId, {
-        onSessionId: setSessionId,
+      setFailedMessage(null);
+      setPinned(true);
+      await streamChat(message, sessionIdRef.current, tripId, {
+        onSessionId: (id) => {
+          rememberSession(id);
+          setSessions((prev) =>
+            prev.some((s) => s.id === id)
+              ? prev
+              : [{ id, trip_id: tripId, updated_at: Date.now() / 1000, title: message }, ...prev]
+          );
+        },
         onEvent: (event) => {
           setItems((prev) => [...prev, { kind: "event", event }]);
           if (event.type === "ask_user") setPendingAsk(event);
         },
-        onDone: () => setStreaming(false),
-        onError: (msg) => {
-          setError(msg);
+        onDone: () => {
           setStreaming(false);
+          abortRef.current = null;
         },
-      });
+        onError: (msg) => {
+          setStreaming(false);
+          abortRef.current = null;
+          // A question already on screen stays usable; otherwise roll the
+          // failed turn back so "Gửi lại" re-sends it cleanly.
+          if (pendingAskRef.current) {
+            setError(msg);
+            return;
+          }
+          setItems(itemsRef.current.slice(0, startLen));
+          setFailedMessage(message);
+          setError(msg);
+        },
+      }, controller.signal);
     },
-    [sessionId, tripId]
+    [tripId, rememberSession]
   );
 
   const handleSend = useCallback(
@@ -56,14 +296,43 @@ export function ChatWindow({ tripId = null, seedMessage = null }: ChatWindowProp
     [runStream, streaming, pendingAsk]
   );
 
+  const handleStop = useCallback(() => {
+    abortRef.current?.abort();
+    setStreaming(false);
+    setItems((prev) => [...prev, { kind: "note", text: "Bạn đã dừng trợ lý." }]);
+  }, []);
+
+  const handleRetry = useCallback(() => {
+    if (!failedMessage) return;
+    const message = failedMessage;
+    setFailedMessage(null);
+    setError(null);
+    void runStream(message);
+  }, [failedMessage, runStream]);
+
+  /** The user's answer is echoed with the label they tapped, never the raw
+   *  option value; a failed POST keeps the question open for another try. */
   const handleAskAnswer = useCallback(
-    (questionId: string, answer: string) => {
-      if (!sessionId) return;
-      setItems((prev) => [...prev, { kind: "user", text: answer }]);
-      setPendingAsk(null);
-      void sendAnswer(sessionId, questionId, answer);
+    async (questionId: string, value: string, label: string) => {
+      const sid = sessionIdRef.current;
+      if (!sid || answering) return;
+      setAnswering(true);
+      setAskError(null);
+      try {
+        const ok = await sendAnswer(sid, questionId, value);
+        if (ok) {
+          setItems((prev) => [...prev, { kind: "user", text: label }]);
+          setPendingAsk(null);
+        } else {
+          setAskError("Không gửi được câu trả lời. Câu hỏi vẫn đang mở, hãy thử lại.");
+        }
+      } catch {
+        setAskError("Không gửi được câu trả lời. Câu hỏi vẫn đang mở, hãy thử lại.");
+      } finally {
+        setAnswering(false);
+      }
     },
-    [sessionId]
+    [answering]
   );
 
   useEffect(() => {
@@ -73,43 +342,155 @@ export function ChatWindow({ tripId = null, seedMessage = null }: ChatWindowProp
     }
   }, [seedMessage, runStream]);
 
+  const activeTitle = sessions.find((s) => s.id === sessionId)?.title;
+
   return (
     <div className="flex h-full flex-col">
-      <div className="flex-1 space-y-3 overflow-y-auto px-3 py-4">
-        {items.length === 0 && !streaming && (
-          <div className="mt-10 text-center">
-            <p className="text-sm font-medium text-gray-500">Bạn muốn đi đâu ở Việt Nam?</p>
-            <p className="mt-1 text-xs text-gray-400">
-              Thử: "2 ngày ở Hạ Long cuối tuần sau" hoặc "Đi biển, bờ biển nào đẹp tháng này?"
-            </p>
-          </div>
-        )}
-        {items.map((item, i) =>
-          item.kind === "user" ? (
-            <MessageBubble key={i} role="user" text={item.text} />
-          ) : item.event.type === "agent_message" ? (
-            <MessageBubble key={i} role="assistant" text={item.event.text} />
-          ) : (
-            <div key={i} className="flex justify-start pl-9">
-              <EventRenderer
-                event={item.event}
-                onAskAnswer={handleAskAnswer}
-                askDisabled={
-                  item.event.type === "ask_user" && pendingAsk !== null && pendingAsk.question_id !== item.event.question_id
-                }
-              />
-            </div>
-          )
-        )}
-        {streaming && (
-          <div className="flex items-center gap-2 pl-9 text-xs text-gray-400">
-            <Loader2 className="size-3.5 animate-spin" /> Trợ lý đang xử lý...
-          </div>
-        )}
-        {error && <p className="px-4 py-2 text-xs text-red-600">{error}</p>}
-        <div ref={bottomRef} />
+      <div className="flex items-center justify-between border-b border-blue-100 bg-white px-3 py-1.5 text-xs">
+        <span className="min-w-0 flex-1 truncate text-gray-400">
+          {activeTitle ? `Cuộc trò chuyện: ${activeTitle}` : ""}
+        </span>
+        <div className="relative flex shrink-0 items-center gap-1">
+          {sessions.length > 0 && (
+            <>
+              <button
+                onClick={() => setHistoryOpen((o) => !o)}
+                aria-expanded={historyOpen}
+                aria-haspopup="menu"
+                className="flex items-center gap-1 rounded-full px-2.5 py-1 text-gray-500
+                  transition-colors hover:bg-blue-50 hover:text-primary"
+              >
+                <History className="size-3.5" /> Lịch sử
+              </button>
+              {historyOpen && (
+                <>
+                  <div className="fixed inset-0 z-10" aria-hidden onClick={() => setHistoryOpen(false)} />
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-8 z-20 max-h-72 w-72 overflow-y-auto rounded-xl
+                      border border-blue-100 bg-white py-1 shadow-lg"
+                  >
+                    {sessions.map((s) => (
+                      <button
+                        key={s.id}
+                        role="menuitem"
+                        onClick={() => void openSession(s.id)}
+                        className={
+                          "block w-full px-3 py-2 text-left transition-colors hover:bg-blue-50 " +
+                          (s.id === sessionId ? "bg-blue-50/70" : "")
+                        }
+                      >
+                        <span className="block truncate text-gray-800">{s.title || "(Không có tiêu đề)"}</span>
+                        <span className="block text-[10px] text-gray-400">
+                          {new Date(s.updated_at * 1000).toLocaleString("vi-VN")}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+          {(sessionId || items.length > 0) && (
+            <button
+              onClick={startNewConversation}
+              className="flex items-center gap-1 rounded-full px-2.5 py-1 text-gray-500
+                transition-colors hover:bg-blue-50 hover:text-primary"
+            >
+              <MessageSquarePlus className="size-3.5" /> Mới
+            </button>
+          )}
+        </div>
       </div>
-      <ChatInputBar onSend={handleSend} disabled={streaming && !pendingAsk} />
+      <div className="relative min-h-0 flex-1">
+        <div ref={scrollRef} onScroll={handleScroll} className="h-full space-y-3 overflow-y-auto px-3 py-4">
+          {items.length === 0 && !streaming && (
+            <div className="mt-10 text-center">
+              <p className="text-sm font-medium text-gray-500">Bạn muốn đi đâu ở Việt Nam?</p>
+              <div className="mx-auto mt-3 max-w-xs space-y-1.5">
+                {SUGGESTIONS.map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => handleSend(s)}
+                    className="block w-full rounded-full border border-blue-200 bg-blue-50/50 px-3
+                      py-2 text-xs text-gray-600 transition-colors hover:border-primary hover:text-primary"
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          {items.map((item, i) => {
+            if (item.kind === "user") return <MessageBubble key={i} role="user" text={item.text} />;
+            if (item.kind === "assistant") return <MessageBubble key={i} role="assistant" text={item.text} />;
+            if (item.kind === "note")
+              return (
+                <p key={i} className="text-center text-[11px] italic text-gray-400">
+                  {item.text}
+                </p>
+              );
+            if (item.kind === "divider")
+              return (
+                <div key={i} className="flex items-center gap-2 py-1">
+                  <span className="h-px flex-1 bg-blue-100" />
+                  <span className="text-[10px] uppercase tracking-wide text-gray-400">{item.label}</span>
+                  <span className="h-px flex-1 bg-blue-100" />
+                </div>
+              );
+            // The question is part of the agent's response here; answering
+            // happens in the answer panel below the chat.
+            if (item.event.type === "ask_user")
+              return <QuestionBubble key={i} question={item.event.question} />;
+            if (item.event.type === "agent_message")
+              return <MessageBubble key={i} role="assistant" text={item.event.text} />;
+            return (
+              <div key={i} className="flex justify-start pl-9">
+                <EventRenderer event={item.event} />
+              </div>
+            );
+          })}
+          {streaming && !pendingAsk && (
+            <div role="status" className="flex items-center gap-2 pl-9 text-xs text-gray-400">
+              <Loader2 className="size-3.5 animate-spin" /> Trợ lý đang xử lý…
+            </div>
+          )}
+          {error && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              <span className="min-w-0 flex-1">{error}</span>
+              {failedMessage && (
+                <button
+                  onClick={handleRetry}
+                  className="shrink-0 rounded-full bg-red-600 px-3 py-1 font-medium text-white transition-colors hover:bg-red-700"
+                >
+                  Gửi lại
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        {!pinned && (
+          <button
+            onClick={scrollToBottom}
+            aria-label="Xuống cuối cuộc trò chuyện"
+            className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1
+              rounded-full border border-blue-100 bg-white px-3 py-1.5 text-xs font-medium text-primary
+              shadow-md transition-colors hover:bg-blue-50"
+          >
+            <ArrowDown className="size-3.5" /> Về cuối
+          </button>
+        )}
+      </div>
+      {pendingAsk ? (
+        <div className="border-t border-blue-100 bg-white px-3 py-3">
+          <AskUserCard event={pendingAsk} onAnswer={handleAskAnswer} disabled={answering} error={askError} />
+        </div>
+      ) : (
+        <ChatInputBar onSend={handleSend} disabled={streaming} streaming={streaming} onStop={handleStop} />
+      )}
     </div>
   );
 }

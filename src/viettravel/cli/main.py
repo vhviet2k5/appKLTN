@@ -26,10 +26,8 @@ console = Console()
 
 
 async def _ask_user_callback(event: AskUser) -> str:
-    from viettravel.cli.renderer import EventRenderer
-
-    renderer = EventRenderer(console)
-    renderer.render(event)
+    # The question itself reaches the terminal through the event stream (the
+    # renderer shows it); this callback only collects the answer.
     while True:
         if event.options:
             console.print(t("ask.choose_option"), style="dim")

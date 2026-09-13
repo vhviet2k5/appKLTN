@@ -3,7 +3,8 @@
 import httpx
 import respx
 
-from viettravel.tools.route_planner import plan_route, route_with_geometry
+from viettravel.agent.supervisor import SupervisorAgent, drain_events
+from viettravel.tools.route_planner import route_with_geometry
 
 STOPS = [
     {"name": "Hà Nội", "lat": 21.0285, "lon": 105.8542},
@@ -110,15 +111,19 @@ async def test_single_stop_needs_no_routing():
 
 
 @respx.mock
-async def test_plan_route_keeps_its_original_contract():
-    """plan_route feeds RouteCard, which has no geometry fields of its own."""
+async def test_preview_route_order_strips_geometry_from_the_model_result():
+    """The route tool feeds RouteCard the polyline; the model-facing result
+    carries only ordering and numbers (the card already has the geometry)."""
     respx.get(url__startswith="https://router.project-osrm.org/trip").mock(
         return_value=httpx.Response(200, json=osrm_body("trips", [0, 1, 2]))
     )
-    result = await plan_route(STOPS)
+    agent = SupervisorAgent()
+    result = await agent._execute_tool("preview_route_order", {"stops": STOPS})
 
     assert "geometry" not in result
-    assert "geometry_source" not in result
     assert set(result) == {
-        "stops", "legs", "total_distance_km", "total_duration_min", "order_optimized",
+        "stops", "legs", "total_distance_km", "total_duration_min",
+        "order_optimized", "geometry_source",
     }
+    [card] = [e for e in drain_events() if hasattr(e, "geometry")]
+    assert card.geometry_source == "osrm"

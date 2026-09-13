@@ -1,11 +1,14 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Plane } from "lucide-react";
 import { Button, Input } from "../components/ui";
-import { supabase } from "../lib/supabase";
+import { useAuth } from "../context/AuthContext";
+import { apiLogin, setToken } from "../lib/auth";
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { signIn } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -15,13 +18,19 @@ export function LoginPage() {
     e.preventDefault();
     setError(null);
     setLoading(true);
-    const { error: authError } = await supabase.auth.signInWithPassword({ email, password });
-    setLoading(false);
-    if (authError) {
-      setError(authError.message);
+    try {
+      const { access_token, user } = await apiLogin(email, password);
+      setToken(access_token);
+      signIn(user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Đăng nhập thất bại. Vui lòng thử lại.");
+      setLoading(false);
       return;
     }
-    navigate("/", { replace: true });
+    setLoading(false);
+    // Return to the page the user was bounced from (AuthGuard passes it), never to /login itself.
+    const from = (location.state as { from?: string } | null)?.from;
+    navigate(from && from !== "/login" && from !== "/register" ? from : "/", { replace: true });
   };
 
   return (
@@ -31,8 +40,8 @@ export function LoginPage() {
           <span className="mx-auto mb-3 flex size-14 items-center justify-center rounded-2xl bg-primary text-white">
             <Plane className="size-7" />
           </span>
-          <h1 className="text-xl font-bold text-primary-dark">Welcome to VietTravel</h1>
-          <p className="mt-1 text-sm text-gray-500">Sign in to plan your Vietnam trip</p>
+          <h1 className="text-xl font-bold text-primary-dark">Chào mừng đến với VietTravel</h1>
+          <p className="mt-1 text-sm text-gray-500">Đăng nhập để lên kế hoạch chuyến đi Việt Nam của bạn</p>
         </div>
         <form onSubmit={submit} className="space-y-4">
           <Input
@@ -46,7 +55,7 @@ export function LoginPage() {
             placeholder="you@example.com"
           />
           <Input
-            label="Password"
+            label="Mật khẩu"
             type="password"
             name="password"
             autoComplete="current-password"
@@ -55,15 +64,19 @@ export function LoginPage() {
             onChange={(e) => setPassword(e.target.value)}
             placeholder="••••••••"
           />
-          {error && <p className="text-xs text-red-600">{error}</p>}
+          {error && (
+            <p role="alert" aria-live="assertive" className="text-xs font-medium text-red-600">
+              {error}
+            </p>
+          )}
           <Button type="submit" fullWidth size="lg" loading={loading}>
-            Sign in
+            Đăng nhập
           </Button>
         </form>
         <p className="mt-6 text-center text-sm text-gray-500">
-          No account?{" "}
+          Chưa có tài khoản?{" "}
           <Link to="/register" className="font-medium text-primary hover:underline">
-            Create one
+            Đăng ký ngay
           </Link>
         </p>
       </div>

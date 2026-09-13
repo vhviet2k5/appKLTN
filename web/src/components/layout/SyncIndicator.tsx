@@ -6,19 +6,28 @@ import { flushOutbox, loadOutbox } from "../../lib/offline";
 export function SyncIndicator({ onChanged }: { onChanged?: () => void }) {
   const [online, setOnline] = useState(navigator.onLine);
   const [pending, setPending] = useState(loadOutbox().length);
+  const [failed, setFailed] = useState(
+    loadOutbox().filter((e) => (e.attempts ?? 0) > 0).length
+  );
+
+  const recount = () => {
+    const box = loadOutbox();
+    setPending(box.length);
+    setFailed(box.filter((e) => (e.attempts ?? 0) > 0).length);
+  };
 
   useEffect(() => {
     const goOnline = () => {
       setOnline(true);
       void flushOutbox().then((left) => {
-        setPending(left);
+        recount();
         if (left < pending) onChanged?.();
       });
     };
     const goOffline = () => setOnline(false);
     window.addEventListener("online", goOnline);
     window.addEventListener("offline", goOffline);
-    const timer = window.setInterval(() => setPending(loadOutbox().length), 2000);
+    const timer = window.setInterval(recount, 2000);
     return () => {
       window.removeEventListener("online", goOnline);
       window.removeEventListener("offline", goOffline);
@@ -29,7 +38,7 @@ export function SyncIndicator({ onChanged }: { onChanged?: () => void }) {
 
   const retry = async () => {
     const left = await flushOutbox();
-    setPending(left);
+    recount();
     if (left < pending) onChanged?.();
   };
 
@@ -42,14 +51,14 @@ export function SyncIndicator({ onChanged }: { onChanged?: () => void }) {
     >
       {online ? (
         <>
-          {pending} change(s) waiting to sync
-          <button aria-label="Retry sync now" onClick={() => void retry()} className="rounded-full p-0.5 hover:bg-amber-100">
+          {pending} thay đổi đang chờ đồng bộ{failed > 0 ? ` (${failed} gặp lỗi)` : ""}
+          <button aria-label="Thử đồng bộ ngay" onClick={() => void retry()} className="rounded-full p-0.5 hover:bg-amber-100">
             <RefreshCcw className="size-3" />
           </button>
         </>
       ) : (
         <>
-          <CloudOff className="size-3" /> Offline mode{pending ? ` - ${pending} change(s) queued` : ""}
+          <CloudOff className="size-3" /> Chế độ ngoại tuyến{pending ? ` - ${pending} thay đổi đang chờ` : ""}
         </>
       )}
     </div>

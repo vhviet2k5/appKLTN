@@ -4,30 +4,34 @@ import { NavLink } from "react-router-dom";
 /** Split either side of the centre so the floating "create" button has a gap
  *  to sit in rather than covering a tab. */
 const LEFT_TABS = [
-  { to: "/", label: "Home", icon: Home },
-  { to: "/planner", label: "Map", icon: Map },
+  { to: "/", label: "Trang chủ", icon: Home },
+  { to: "/planner", label: "Bản đồ", icon: Map },
 ];
 
 const RIGHT_TABS = [
-  { to: "/trips", label: "My trips", icon: CalendarRange },
-  { to: "/chat", label: "Assistant", icon: MessageSquare },
+  { to: "/trips", label: "Chuyến đi", icon: CalendarRange },
+  { to: "/chat", label: "Trợ lý", icon: MessageSquare },
 ];
 
 function Tab({ to, label, icon: Icon }: (typeof LEFT_TABS)[number]) {
   return (
     <NavLink
       to={to}
-      // `end` keeps Home from matching every route, and Map from staying lit
-      // on /planner/:tripId is fine - that is still the planner.
+      // `end` keeps Home from matching every route; /planner/:tripId staying
+      // lit on Map is fine - that is still the planner.
       end={to === "/"}
       className={({ isActive }) =>
-        `flex flex-1 flex-col items-center gap-0.5 py-2 text-xs font-medium ${
-          isActive ? "text-primary" : "text-gray-400"
+        `flex flex-1 flex-col items-center gap-0.5 py-2 text-xs font-medium transition-colors ${
+          isActive ? "text-primary" : "text-gray-500 hover:text-gray-700"
         }`
       }
     >
-      <Icon className="size-5" />
-      {label}
+      {({ isActive }) => (
+        <>
+          <Icon className={`size-5 ${isActive ? "stroke-[2.25]" : ""}`} />
+          <span className={isActive ? "font-semibold" : ""}>{label}</span>
+        </>
+      )}
     </NavLink>
   );
 }
@@ -48,7 +52,7 @@ export function BottomNav() {
       ))}
       <NavLink
         to="/create"
-        aria-label="Create plan"
+        aria-label="Tạo kế hoạch mới"
         className="absolute left-1/2 -top-6 -translate-x-1/2 rounded-full bg-primary p-4
           text-white shadow-lg shadow-primary/30 transition-transform active:scale-95"
       >

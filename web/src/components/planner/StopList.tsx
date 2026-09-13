@@ -1,4 +1,5 @@
 import { ChevronDown, ChevronUp, GripVertical, Plus, X } from "lucide-react";
+import { useState } from "react";
 import type { CorridorPlace } from "../../lib/geo";
 import type { RouteStopRef } from "../../lib/types";
 import { kindLabel } from "../map/markers";
@@ -25,6 +26,7 @@ export function StopList({
   onMove,
   optimizeOrder,
 }: StopListProps) {
+  const [limit, setLimit] = useState(40);
   const selectedIds = new Set(selected.map((s) => s.id));
   const unselected = candidates.filter((c) => !selectedIds.has(c.id));
 
@@ -79,7 +81,11 @@ export function StopList({
                     </button>
                   </span>
                 )}
-                {optimizeOrder && <GripVertical className="size-4 shrink-0 text-gray-200" />}
+                {optimizeOrder && (
+                  <span title="Thứ tự do tính năng tối ưu quyết định" className="shrink-0">
+                    <GripVertical className="size-4 text-gray-200" aria-hidden />
+                  </span>
+                )}
                 <button
                   type="button"
                   aria-label={`Bỏ ${stop.name}`}
@@ -104,7 +110,7 @@ export function StopList({
           </p>
         ) : (
           <ul className="space-y-1">
-            {unselected.slice(0, 40).map((place) => (
+            {unselected.slice(0, limit).map((place) => (
               <li key={place.id}>
                 <button
                   type="button"
@@ -116,13 +122,25 @@ export function StopList({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm text-gray-800">{place.name}</span>
                     <span className="block truncate text-xs text-gray-400">
-                      {kindLabel(place.kind)} · cách tuyến{" "}
-                      {place.distance_from_route_km.toFixed(1)} km
+                      {kindLabel(place.kind)}
+                      {place.distance_from_route_km != null && ` · cách tuyến ${place.distance_from_route_km.toFixed(1)} km`}
                     </span>
                   </span>
                 </button>
               </li>
             ))}
+            {unselected.length > limit && (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setLimit((l) => l + 40)}
+                  className="w-full rounded-xl px-2.5 py-2 text-center text-xs font-medium
+                    text-primary transition-colors hover:bg-surface"
+                >
+                  Hiển thị thêm ({unselected.length - limit} gợi ý còn lại)
+                </button>
+              </li>
+            )}
           </ul>
         )}
       </section>

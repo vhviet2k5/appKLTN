@@ -47,7 +47,7 @@ export function MapCardView({ event }: { event: MapCardEvent }) {
                   {" · "}
                   {kindLabel(place.kind)}
                   {place.province ? ` · ${place.province}` : ""}
-                  {place.distance_from_route_km !== null
+                  {place.distance_from_route_km != null
                     ? ` · cách tuyến ${place.distance_from_route_km.toFixed(1)} km`
                     : ""}
                 </span>

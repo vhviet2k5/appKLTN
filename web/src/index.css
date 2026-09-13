@@ -15,6 +15,17 @@ body,
   height: 100%;
 }
 
+/* Mobile browsers resolve plain 100% against the *largest* viewport, so with
+   the URL bar shown the bottom of the app (input bar, bottom nav) sits below
+   the visible area. dvh tracks the actually-visible viewport. */
+@supports (height: 100dvh) {
+  html,
+  body,
+  #root {
+    height: 100dvh;
+  }
+}
+
 body {
   @apply bg-white text-gray-900 antialiased;
 }

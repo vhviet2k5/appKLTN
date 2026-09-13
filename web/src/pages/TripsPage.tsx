@@ -4,7 +4,7 @@ import { AppBar } from "../components/layout/AppBar";
 import { BottomNav } from "../components/layout/BottomNav";
 import { TripCard } from "../components/trips/TripCard";
 import { TripFormModal, type TripFormValues } from "../components/trips/TripFormModal";
-import { Button, Card, Spinner } from "../components/ui";
+import { Button, Card, Modal, Spinner } from "../components/ui";
 import {
   OfflineQueuedError,
   apiCreateTrip,
@@ -22,6 +22,9 @@ export function TripsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<TripRow | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<TripRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -59,9 +62,24 @@ export function TripsPage() {
 
   const handleFollow = (trip: TripRow) => void withBusy(trip.id, () => apiToggleFollow(trip));
 
-  const handleDelete = (trip: TripRow) => {
-    if (!window.confirm(`Delete "${trip.title}"? This also removes its plans and cost notes.`)) return;
-    void withBusy(trip.id, () => apiDeleteTrip(trip.id));
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await apiDeleteTrip(pendingDelete.id);
+      await refresh();
+      setPendingDelete(null);
+    } catch (exc) {
+      if (exc instanceof OfflineQueuedError) {
+        await refresh();
+        setPendingDelete(null);
+      } else {
+        setDeleteError(exc instanceof Error ? exc.message : "Không xóa được chuyến đi.");
+      }
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleSubmit = async (values: TripFormValues) => {
@@ -74,22 +92,31 @@ export function TripsPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <AppBar title="My trips" />
-      <main className="flex-1 overflow-y-auto px-4 py-4">
+      <AppBar title="Chuyến đi của tôi" />
+      <main className="flex-1 overflow-y-auto px-4 pb-20 pt-4">
         <div className="mb-3 flex items-center justify-between">
-          <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => { setEditing(null); setFormOpen(true); }}>
-            New trip
+          <Button
+            size="sm"
+            icon={<Plus className="size-3.5" />}
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            Chuyến đi mới
           </Button>
           <Button size="sm" variant="ghost" icon={<RefreshCcw className="size-3.5" />} onClick={() => void refresh()}>
-            Refresh
+            Làm mới
           </Button>
         </div>
         {loading && trips.length === 0 ? (
-          <Spinner label="Loading trips..." />
+          <Spinner label="Đang tải chuyến đi..." />
         ) : trips.length === 0 ? (
           <Card>
-            <p className="text-sm font-medium text-gray-700">No trips yet</p>
-            <p className="mt-1 text-xs text-gray-500">Create one manually or just tell the agent in chat - it can manage everything for you.</p>
+            <p className="text-sm font-medium text-gray-700">Chưa có chuyến đi nào</p>
+            <p className="mt-1 text-xs text-gray-500">
+              Tạo thủ công hoặc kể với trợ lý trong khung chat - trợ lý sẽ lo phần còn lại.
+            </p>
           </Card>
         ) : (
           <div className="space-y-2.5">
@@ -99,8 +126,11 @@ export function TripsPage() {
                 trip={trip}
                 busy={busyId === trip.id}
                 onToggleFollow={handleFollow}
-                onEdit={(t) => { setEditing(t); setFormOpen(true); }}
-                onDelete={handleDelete}
+                onEdit={(t) => {
+                  setEditing(t);
+                  setFormOpen(true);
+                }}
+                onDelete={setPendingDelete}
               />
             ))}
           </div>
@@ -112,6 +142,33 @@ export function TripsPage() {
         onClose={() => setFormOpen(false)}
         onSubmit={handleSubmit}
       />
+      <Modal
+        open={pendingDelete !== null}
+        title="Xóa chuyến đi?"
+        onClose={() => {
+          if (!deleting) setPendingDelete(null);
+        }}
+      >
+        {pendingDelete && (
+          <p className="text-sm text-gray-600">
+            Xóa vĩnh viễn “{pendingDelete.title}” cùng lịch trình và ghi chú chi phí của chuyến đi này. Hành động
+            này không thể hoàn tác.
+          </p>
+        )}
+        {deleteError && (
+          <p role="alert" className="mt-2 text-xs font-medium text-red-600">
+            {deleteError}
+          </p>
+        )}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => setPendingDelete(null)} disabled={deleting}>
+            Để nguyên
+          </Button>
+          <Button variant="danger" loading={deleting} onClick={() => void confirmDelete()}>
+            Xóa chuyến đi
+          </Button>
+        </div>
+      </Modal>
       <BottomNav />
     </div>
   );

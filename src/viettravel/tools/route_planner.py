@@ -1,9 +1,8 @@
 """Route planning + stop-order optimization via OSRM (free public server).
 
-`plan_route` uses the /trip service, which solves an approximate TSP to pick a
-visiting order. `route_with_geometry` adds the road polyline the map needs, and
-can also follow the stops in the order given (/route) instead of reordering
-them.
+`route_with_geometry` drives both the /trip service (an approximate TSP that
+picks a visiting order) and the /route service (follow the given order), and
+adds the road polyline the map needs.
 
 Every call degrades to straight-line haversine estimates when OSRM is
 unreachable, so the planner keeps working offline - the caller can tell the two
@@ -22,16 +21,6 @@ _OSRM_BASE = "https://router.project-osrm.org"
 
 # Average road speed used when we have to estimate a leg ourselves.
 _FALLBACK_SPEED_KMH = 40.0
-
-
-async def plan_route(stops: list[dict[str, Any]]) -> dict[str, Any]:
-    """stops: [{name, lat, lon}]. Returns optimized order with leg distances.
-
-    Roundtrip=False; source=first stop. Falls back to given order on failure.
-    """
-    result = await route_with_geometry(stops, optimize=True)
-    # Historic callers (and the RouteCard contract) do not expect geometry here.
-    return {k: v for k, v in result.items() if k not in ("geometry", "geometry_source")}
 
 
 async def route_with_geometry(

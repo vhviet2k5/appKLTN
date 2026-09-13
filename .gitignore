@@ -7,6 +7,11 @@ __pycache__/
 build/
 dist/
 
+# SQLite database (local user data)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
 # OS / editor junk
 .DS_Store
 Thumbs.db

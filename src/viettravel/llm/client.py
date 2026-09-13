@@ -26,6 +26,9 @@ class ToolCall:
 class LLMResponse:
     content: str | None
     tool_calls: list[ToolCall] = field(default_factory=list)
+    # Per-call usage (the client-level counters accumulate the same numbers).
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
 
     @property
     def has_tool_calls(self) -> bool:
@@ -46,9 +49,10 @@ class LLMClient:
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.4,
         max_tokens: int = 2000,
+        model: str | None = None,
     ) -> LLMResponse:
         kwargs: dict[str, Any] = {
-            "model": self.model,
+            "model": model or self.model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
@@ -57,9 +61,11 @@ class LLMClient:
             kwargs["tools"] = tools
 
         resp = await self._client.chat.completions.create(**kwargs)
-        if resp.usage:
-            self.prompt_tokens += resp.usage.prompt_tokens or 0
-            self.completion_tokens += resp.usage.completion_tokens or 0
+        usage = resp.usage
+        prompt_tokens = usage.prompt_tokens or 0 if usage else 0
+        completion_tokens = usage.completion_tokens or 0 if usage else 0
+        self.prompt_tokens += prompt_tokens
+        self.completion_tokens += completion_tokens
 
         choice = resp.choices[0]
         message = choice.message
@@ -71,7 +77,12 @@ class LLMClient:
             )
             for tc in (message.tool_calls or [])
         ]
-        return LLMResponse(content=message.content, tool_calls=tool_calls)
+        return LLMResponse(
+            content=message.content,
+            tool_calls=tool_calls,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+        )
 
 
 _client: LLMClient | None = None

@@ -51,7 +51,7 @@ export function PlannerSummary({
         </p>
       )}
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button
           variant={optimizeOrder ? "primary" : "secondary"}
           size="sm"

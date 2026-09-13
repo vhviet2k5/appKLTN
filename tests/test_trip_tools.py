@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from viettravel.agent.supervisor import TOOL_SCHEMAS, SupervisorAgent
+from viettravel.agent.supervisor import TOOL_SPECS, SupervisorAgent
 from viettravel.storage.models import Expense, Trip, TripUpdate
 
 
@@ -99,15 +99,30 @@ def test_cost_notes_and_totals():
         {"trip_id": trip["trip_id"], "amount": 60000, "location": "Ben Thanh"},
     ))
 
-    costs = run(agent._execute_tool("list_costs", {"trip_id": trip["trip_id"]}))
+    costs = run(agent._execute_tool("get_spending_summary", {"trip_id": trip["trip_id"]}))
     assert costs["total_spent"] == 210000
     assert costs["totals_by_location"] == {"Ben Thanh": 210000.0}
 
     expense_id = costs["expenses"][0]["id"]
     removed = run(agent._execute_tool("delete_cost", {"expense_id": expense_id}))
     assert removed["deleted"] is True
-    costs2 = run(agent._execute_tool("list_costs", {"trip_id": trip["trip_id"]}))
+    costs2 = run(agent._execute_tool("get_spending_summary", {"trip_id": trip["trip_id"]}))
     assert costs2["total_spent"] == 60000
+
+
+async def test_spending_summary_across_all_trips():
+    store = FakeTripStore()
+    agent = SupervisorAgent(trips=store)
+    t1 = await agent._execute_tool("create_trip", {"title": "Hue"})
+    t2 = await agent._execute_tool("create_trip", {"title": "Hoi An"})
+    await agent._execute_tool("add_cost_note", {"trip_id": t1["trip_id"], "amount": 100000, "location": "Hue"})
+    await agent._execute_tool("add_cost_note", {"trip_id": t2["trip_id"], "amount": 50000, "location": "Hoi An"})
+
+    summary = await agent._execute_tool("get_spending_summary", {})
+    assert summary["scope"] == "all_trips"
+    assert summary["trip_count"] == 2
+    assert summary["total_spent"] == 150000
+    assert summary["totals_by_location"] == {"Hue": 100000.0, "Hoi An": 50000.0}
 
 
 def test_tools_require_store():
@@ -121,7 +136,7 @@ def test_tools_require_store():
 
 
 def test_management_tool_schemas_registered():
-    names = {s["function"]["name"] for s in TOOL_SCHEMAS}
+    names = {s.name for s in TOOL_SPECS}
     expected = {
         "create_trip",
         "list_trips",
@@ -130,7 +145,7 @@ def test_management_tool_schemas_registered():
         "delete_trip",
         "follow_trip",
         "add_cost_note",
-        "list_costs",
+        "get_spending_summary",
         "delete_cost",
     }
     assert expected <= names

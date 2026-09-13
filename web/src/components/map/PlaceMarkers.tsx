@@ -68,7 +68,7 @@ export function PlaceMarkers<T extends MarkerPlace>({
               <div className="text-xs">
                 <p className="font-semibold text-gray-900">{place.name}</p>
                 <p className="text-gray-500">{kindLabel(place.kind)}</p>
-                {place.distance_from_route_km !== undefined && (
+                {place.distance_from_route_km != null && (
                   <p className="text-gray-500">
                     Cách tuyến {place.distance_from_route_km.toFixed(1)} km
                   </p>

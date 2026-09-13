@@ -58,6 +58,8 @@ class PlanDay(BaseModel):
 class PlanCard(EventBase):
     type: Literal["plan_card"] = "plan_card"
     plan_id: str = ""
+    # Trip the plan belongs to; every saved plan is backed by a trip.
+    trip_id: str | None = None
     title: str
     destination: str
     days: list[PlanDay] = Field(default_factory=list)
@@ -143,6 +145,34 @@ class Suggestion(EventBase):
 class Status(EventBase):
     type: Literal["status"] = "status"
     message: str
+    """Loop instrumentation: tool started, turn ended early, degraded mode."""
+    reason: str | None = None
+    """Termination/degradation reason when the status marks an end state
+    (completed | max_iterations | token_budget | wall_clock | usd_budget |
+    no_progress | approval_expired | agent_error)."""
+
+
+class ApprovalRequest(EventBase):
+    """A tier-3 action awaiting the user's decision.
+
+    `args` is the literal payload that will execute (never a model-written
+    paraphrase); `effect` is a deterministic, rule-built description of the
+    consequence. Answer via the ask_user channel using `approval_id` as the
+    question id."""
+    type: Literal["approval_request"] = "approval_request"
+    approval_id: str
+    tool: str
+    args: dict[str, Any] = Field(default_factory=dict)
+    effect: str
+    reversible: bool = False
+
+
+class ApprovalResult(EventBase):
+    type: Literal["approval_result"] = "approval_result"
+    approval_id: str
+    tool: str
+    decision: Literal["approved", "rejected", "cancelled", "expired"]
+    feedback: str = ""
 
 
 class ErrorEvent(EventBase):
@@ -167,6 +197,8 @@ VietTravelEvent = (
     | AskUser
     | Suggestion
     | Status
+    | ApprovalRequest
+    | ApprovalResult
     | ErrorEvent
     | Refusal
 )

@@ -6,8 +6,8 @@ CLI (which just constructs one).
 
 Two implementations:
 - LocalSessionManager  : anonymous, file-backed (~/.viettravel/). CLI default.
-- SupabaseRepository   : multi-user, RLS-enforced (storage/supabase_repo.py),
-                         intended for the future Web app backend.
+- SQLiteRepository     : multi-user, scoped per user_id (storage/sqlite_repo.py),
+                         used by the Web app backend.
 
 Both satisfy the same SessionManager protocol, so swapping is one line.
 """

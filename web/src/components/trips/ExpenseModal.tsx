@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Button, Input, Modal } from "../ui";
+import { categoryLabel } from "../../lib/labels";
 import type { ExpenseRow } from "../../lib/types";
 
 export const EXPENSE_CATEGORIES = ["food", "transport", "ticket", "hotel", "shopping", "other"] as const;
@@ -49,7 +50,7 @@ export function ExpenseModal({ open, tripId, expense, knownLocations = [], onClo
     e.preventDefault();
     const amount = Number(values.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
-      setError("Enter a positive amount.");
+      setError("Số tiền phải lớn hơn 0.");
       return;
     }
     setSaving(true);
@@ -57,17 +58,17 @@ export function ExpenseModal({ open, tripId, expense, knownLocations = [], onClo
       await onSubmit(values);
       onClose();
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : "Could not save the cost note.");
+      setError(exc instanceof Error ? exc.message : "Không lưu được ghi chú chi phí.");
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Modal open={open} onClose={onClose} title={expense ? "Edit cost note" : "Add cost note"}>
+    <Modal open={open} onClose={onClose} title={expense ? "Sửa ghi chú chi phí" : "Thêm chi phí"}>
       <form onSubmit={submit} className="space-y-3">
         <Input
-          label="Amount (VND)"
+          label="Số tiền (VNĐ)"
           name="amount"
           inputMode="numeric"
           required
@@ -77,39 +78,45 @@ export function ExpenseModal({ open, tripId, expense, knownLocations = [], onClo
         />
         <div className="grid grid-cols-2 gap-3">
           <Input
-            label="Location"
+            label="Địa điểm"
             name="location"
             list={`locations-${tripId}`}
-            placeholder="Ben Thanh Market"
+            placeholder="Chợ Bến Thành"
             value={values.location}
             onChange={set("location")}
           />
           <datalist id={`locations-${tripId}`}>
-            {knownLocations.map((loc) => (
-              <option key={loc} value={loc} />
-            ))}
+            {knownLocations
+              .filter((loc) => loc !== "unassigned")
+              .map((loc) => (
+                <option key={loc} value={loc} />
+              ))}
           </datalist>
           <label className="block">
-            <span className="mb-1 block text-xs font-medium text-gray-600">Category</span>
+            <span className="mb-1 block text-xs font-medium text-gray-600">Loại chi phí</span>
             <select
               name="category"
               value={values.category}
               onChange={set("category")}
-              className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-primary focus:outline-none"
+              className="w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-base focus:border-primary focus:outline-none"
             >
               {EXPENSE_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
-                  {c}
+                  {categoryLabel(c)}
                 </option>
               ))}
             </select>
           </label>
         </div>
-        <Input label="What was it for?" name="description" placeholder="Seafood lunch" value={values.description} onChange={set("description")} />
-        <Input label="Date" name="spent_at" type="date" value={values.spent_at} onChange={set("spent_at")} />
-        {error && <p className="text-xs text-red-600">{error}</p>}
+        <Input label="Mô tả" name="description" placeholder="Ăn hải sản" value={values.description} onChange={set("description")} />
+        <Input label="Ngày chi" name="spent_at" type="date" value={values.spent_at} onChange={set("spent_at")} />
+        {error && (
+          <p role="alert" className="text-xs font-medium text-red-600">
+            {error}
+          </p>
+        )}
         <Button type="submit" fullWidth loading={saving}>
-          Save cost note
+          Lưu ghi chú
         </Button>
       </form>
     </Modal>

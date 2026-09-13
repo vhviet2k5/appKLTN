@@ -53,6 +53,8 @@ export interface PlanDay {
 export interface PlanCardEvent {
   type: "plan_card";
   plan_id: string;
+  /** Trip the plan belongs to (every saved plan is trip-backed). */
+  trip_id?: string | null;
   title: string;
   destination: string;
   days: PlanDay[];
@@ -139,12 +141,47 @@ export interface SuggestionEvent {
 export interface StatusEvent {
   type: "status";
   message: string;
+  reason?: string | null;
+}
+
+/** A tier-3 action awaiting the user's decision. `args` is the literal
+ *  payload that will execute; `effect` is rule-built, not model-written.
+ *  Answer via the ask_user card that follows (same question id). */
+export interface ApprovalRequestEvent {
+  type: "approval_request";
+  approval_id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  effect: string;
+  reversible: boolean;
+}
+
+export interface ApprovalResultEvent {
+  type: "approval_result";
+  approval_id: string;
+  tool: string;
+  decision: "approved" | "rejected" | "cancelled" | "expired";
+  feedback?: string;
 }
 
 export interface ErrorEvent {
   type: "error";
   code: string;
   message: string;
+}
+
+/** Row in the conversation-history list (GET /api/chat/sessions). */
+export interface ChatSessionMeta {
+  id: string;
+  trip_id: string | null;
+  updated_at: number;
+  title: string;
+}
+
+/** One text turn of a stored conversation (GET /api/chat/sessions/{id}). */
+export interface ChatTranscriptMessage {
+  role: "user" | "assistant";
+  text: string;
 }
 
 export interface RefusalEvent {
@@ -163,6 +200,8 @@ export type ChatEvent =
   | AskUserEvent
   | SuggestionEvent
   | StatusEvent
+  | ApprovalRequestEvent
+  | ApprovalResultEvent
   | ErrorEvent
   | RefusalEvent;
 

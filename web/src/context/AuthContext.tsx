@@ -1,35 +1,57 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import type { Session } from "@supabase/supabase-js";
-import { supabase } from "../lib/supabase";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { apiLogout, fetchMe, type AuthUser } from "../lib/auth";
 
 interface AuthState {
-  session: Session | null;
+  user: AuthUser | null;
   loading: boolean;
+  /** Adopt the user returned by login/registration so AuthGuard lets them in
+   *  without waiting for a page reload. */
+  signIn: (user: AuthUser) => void;
   signOut: () => Promise<void>;
 }
 
-const AuthContext = createContext<AuthState>({ session: null, loading: true, signOut: async () => {} });
+const AuthContext = createContext<AuthState>({
+  user: null,
+  loading: true,
+  signIn: () => {},
+  signOut: async () => {},
+});
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setLoading(false);
+    let cancelled = false;
+    fetchMe().then((me) => {
+      if (!cancelled) {
+        setUser(me);
+        setLoading(false);
+      }
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, newSession) => {
-      setSession(newSession);
-    });
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const signOut = async () => {
-    await supabase.auth.signOut();
-  };
+  const signIn = useCallback((u: AuthUser) => setUser(u), []);
 
-  return <AuthContext.Provider value={{ session, loading, signOut }}>{children}</AuthContext.Provider>;
+  const signOut = useCallback(async () => {
+    await apiLogout();
+    setUser(null);
+  }, []);
+
+  const value = useMemo(() => ({ user, loading, signIn, signOut }), [user, loading, signIn, signOut]);
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

@@ -6,13 +6,12 @@
  */
 
 import type { TripDetail, TripRow } from "./types";
-import { supabase } from "./supabase";
+import { getToken } from "./auth";
+import { API_URL } from "./config";
 
 const KEY_TRIPS = "vt_trips";
 const KEY_DETAIL = (id: string) => `vt_detail_${id}`;
 const KEY_OUTBOX = "vt_outbox";
-
-const API_URL = (import.meta.env.VITE_API_URL as string) ?? "http://localhost:8000";
 
 export interface OutboxEntry {
   key: string;
@@ -20,6 +19,9 @@ export interface OutboxEntry {
   method: "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   body?: unknown;
+  /** Times the server rejected this write (4xx). The entry is only given up
+   *  on after several failures — never dropped on the first bad response. */
+  attempts?: number;
 }
 
 function read<T>(key: string): T | null {
@@ -96,25 +98,46 @@ export function removeOffline(key: string): OutboxEntry[] {
   return next;
 }
 
-async function bearer(): Promise<string> {
-  const { data } = await supabase.auth.getSession();
-  return `Bearer ${data.session?.access_token ?? ""}`;
+function bearer(): string {
+  return `Bearer ${getToken()}`;
 }
+
+/** A 4xx-rejected entry is retried on this many flush cycles before being
+ *  given up on. (A 401 never drops anything — the session is just expired.) */
+const MAX_ATTEMPTS = 5;
 
 /** Replay all queued mutations; returns remaining count. */
 export async function flushOutbox(): Promise<number> {
-  let queue = loadOutbox();
+  const queue = loadOutbox();
   if (flushing || !queue.length || !navigator.onLine) return queue.length;
   flushing = true;
   for (const entry of queue) {
     try {
       const resp = await fetch(`${API_URL}/api${entry.path}`, {
         method: entry.method,
-        headers: { "Content-Type": "application/json", Authorization: await bearer() },
+        headers: { "Content-Type": "application/json", Authorization: bearer() },
         body: entry.body !== undefined ? JSON.stringify(entry.body) : undefined,
       });
-      // 2xx/4xx -> done with it; only network/5xx keeps the entry.
-      if (resp.status < 500) queue = removeOffline(entry.key);
+      if (resp.status === 401) break; // session expired: keep every entry
+      if (resp.status < 300) {
+        removeOffline(entry.key);
+        continue;
+      }
+      if (resp.status < 500) {
+        // The server refused the write. Never silently delete user data on
+        // the first rejection: keep the entry for later flushes and only
+        // give up on it after MAX_ATTEMPTS.
+        const attempts = (entry.attempts ?? 0) + 1;
+        if (attempts >= MAX_ATTEMPTS) {
+          removeOffline(entry.key);
+        } else {
+          saveOutbox(
+            loadOutbox().map((e) => (e.key === entry.key ? { ...e, attempts } : e))
+          );
+        }
+        continue;
+      }
+      break; // 5xx: server trouble; retry on the next flush
     } catch {
       break; // still offline; retry on next online event
     }

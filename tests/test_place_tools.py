@@ -8,10 +8,11 @@ import httpx
 import pytest
 import respx
 
-from viettravel.agent.supervisor import TOOL_SCHEMAS, SupervisorAgent, drain_events
+from viettravel.agent.supervisor import TOOL_SPECS, SupervisorAgent, drain_events
 from viettravel.places import catalog
-from viettravel.protocol.events import MapCard, PlanCard
+from viettravel.protocol.events import AskUser, MapCard, PlanCard
 from viettravel.storage.models import RoutePlan, Trip
+from viettravel.tools.geocode import _cache as geocode_cache
 
 from test_trip_tools import FakeTripStore
 
@@ -100,20 +101,23 @@ def cards(kind: type) -> list:
 
 
 def test_new_tool_schemas_are_registered():
-    names = {s["function"]["name"] for s in TOOL_SCHEMAS}
+    names = {s.name for s in TOOL_SPECS}
     assert {
-        "list_provinces",
         "search_places",
         "places_along_route",
         "get_route_plan",
         "update_route_plan",
+        "preview_route_order",
+        "get_spending_summary",
     } <= names
+    # The consolidated tools are gone from the surface.
+    assert not names & {"find_checkin_spots", "list_provinces", "list_costs", "optimize_route"}
 
 
 def test_build_plan_schema_accepts_coordinates():
-    schema = next(s for s in TOOL_SCHEMAS if s["function"]["name"] == "build_plan")
+    spec = next(s for s in TOOL_SPECS if s.name == "build_plan")
     stop_props = (
-        schema["function"]["parameters"]["properties"]["days"]["items"]
+        spec.parameters["properties"]["days"]["items"]
         ["properties"]["stops"]["items"]["properties"]
     )
     assert "lat" in stop_props and "lon" in stop_props
@@ -122,13 +126,75 @@ def test_build_plan_schema_accepts_coordinates():
 # --------------------------------------------------------------------- tools
 
 
-async def test_list_provinces_and_region_filter():
+async def test_ask_user_builds_province_options_itself():
     agent = SupervisorAgent()
-    every = await agent._execute_tool("list_provinces", {})
-    assert len(every["provinces"]) == 3
 
-    north = await agent._execute_tool("list_provinces", {"region": "north"})
-    assert {p["name"] for p in north["provinces"]} == {"Quảng Ninh", "Ninh Bình"}
+    async def answer(event: AskUser) -> str:
+        return event.options[0].value
+
+    agent.ask_user_callback = answer
+    result = await agent._execute_tool(
+        "ask_user",
+        {"question": "Which province?", "option_source": "provinces", "option_region": "north"},
+    )
+
+    # Pause protocol: the tool hands back the question; chat() shows it to
+    # the user before waiting for the answer.
+    event = result["_pause"]["ask_event"]
+    assert [o.label for o in event.options] == ["Quảng Ninh (2 places)", "Ninh Bình (1 place)"]
+
+
+async def test_ask_user_expands_trip_options_from_the_store():
+    store = FakeTripStore()
+    trip = await store.create_trip(Trip(title="Hạ Long 2026"))
+    agent = SupervisorAgent(trips=store)
+
+    async def answer(event: AskUser) -> str:
+        return event.options[0].value
+
+    agent.ask_user_callback = answer
+    result = await agent._execute_tool(
+        "ask_user", {"question": "Which trip?", "option_source": "trips"}
+    )
+    event = result["_pause"]["ask_event"]
+    assert [o.value for o in event.options] == [trip.id]
+
+
+async def test_ask_user_never_shows_more_than_three_options():
+    agent = SupervisorAgent()
+
+    async def answer(event: AskUser) -> str:
+        return event.options[0].value
+
+    agent.ask_user_callback = answer
+
+    # The model lists five options: only the first three survive, and no
+    # province options are appended on top of a full list.
+    result = await agent._execute_tool(
+        "ask_user",
+        {
+            "question": "Where to?",
+            "option_source": "provinces",
+            "options": [{"value": f"opt{i}", "label": f"Lựa chọn {i}"} for i in range(5)],
+        },
+    )
+    event = result["_pause"]["ask_event"]
+    assert [o.value for o in event.options] == ["opt0", "opt1", "opt2"]
+
+    # Two model options leave one slot: the richest province fills it.
+    result = await agent._execute_tool(
+        "ask_user",
+        {
+            "question": "Where to?",
+            "option_source": "provinces",
+            "options": [
+                {"value": "miền Bắc", "label": "Miền Bắc"},
+                {"value": "chưa quyết định", "label": "Chưa quyết định"},
+            ],
+        },
+    )
+    event = result["_pause"]["ask_event"]
+    assert [o.value for o in event.options] == ["miền Bắc", "chưa quyết định", "Quảng Ninh"]
 
 
 async def test_search_places_returns_coordinates_and_emits_a_map_card():
@@ -153,8 +219,52 @@ async def test_search_places_honours_province_and_kind():
 
 async def test_search_places_with_no_hits_emits_nothing():
     agent = SupervisorAgent()
-    result = await agent._execute_tool("search_places", {"query": "Kyoto"})
+    result = await agent._execute_tool(
+        "search_places", {"query": "Kyoto", "allow_live_fallback": False}
+    )
     assert result["places"] == []
+    assert result["source"] == "catalog"
+    assert cards(MapCard) == []
+
+
+@respx.mock
+async def test_search_places_falls_back_to_live_osm_when_catalog_is_empty():
+    """Absorbed find_checkin_spots: empty catalog -> live Nominatim + Overpass."""
+    geocode_cache.clear()
+    respx.get(url__startswith="https://nominatim.openstreetmap.org/search").mock(
+        return_value=httpx.Response(200, json=[{
+            "lat": "16.0544", "lon": "108.2022",
+            "display_name": "Đà Nẵng, Vietnam",
+        }])
+    )
+    respx.post(url__startswith="https://overpass-api.de/api/interpreter").mock(
+        return_value=httpx.Response(200, json={"elements": [{
+            "type": "node", "lat": 16.0544, "lon": 108.2022,
+            "tags": {"name": "Cầu Rồng", "tourism": "attraction"},
+        }]})
+    )
+    agent = SupervisorAgent()
+    result = await agent._execute_tool("search_places", {"query": "Da Nang"})
+
+    assert result["source"] == "osm_live"
+    assert result["count"] == 1
+    assert result["places"][0]["name"] == "Cầu Rồng"
+    [card] = cards(MapCard)
+    assert card.places[0].name == "Cầu Rồng"
+
+
+@respx.mock
+async def test_search_places_live_fallback_failure_stays_quiet():
+    """A dead fallback is a note, not an error - the catalog result stands."""
+    geocode_cache.clear()
+    respx.get(url__startswith="https://nominatim.openstreetmap.org/search").mock(
+        side_effect=httpx.ConnectError("offline")
+    )
+    agent = SupervisorAgent()
+    result = await agent._execute_tool("search_places", {"query": "Kyoto"})
+
+    assert result["places"] == []
+    assert "note" in result
     assert cards(MapCard) == []
 
 
@@ -256,6 +366,89 @@ async def test_update_route_plan_replaces_the_stop_list():
     plan = store.route_plans[trip.id]
     assert [s.name for s in plan.stops] == ["B"]
     assert [s.order for s in plan.stops] == [0]
+
+
+# ------------------------------------------------------------- granular edits
+
+
+async def _plan_with_stores(mocked=False):
+    """A plan with two stops (A, B) plus its store and agent."""
+    if mocked:
+        mock_osrm()
+    store = FakeRoutePlanStore()
+    trip = await store.create_trip(Trip(title="Hạ Long"))
+    agent = SupervisorAgent(trips=store, active_trip_id=trip.id)
+    await agent._execute_tool("update_route_plan", {
+        "stops": [
+            {"name": "A", "lat": 21.0, "lon": 106.0},
+            {"name": "B", "lat": 20.8, "lon": 106.4},
+        ],
+    })
+    drain_events()
+    return store, trip, agent
+
+
+@respx.mock
+async def test_add_plan_stop_appends_without_touching_the_others():
+    store, trip, agent = await _plan_with_stores(mocked=True)
+
+    result = await agent._execute_tool("add_plan_stop", {
+        "stop": {"name": "C", "lat": 20.6, "lon": 106.5},
+    })
+    assert result["added"] is True
+    plan = store.route_plans[trip.id]
+    assert [s.name for s in plan.stops] == ["A", "B", "C"]
+    assert [s.order for s in plan.stops] == [0, 1, 2]
+
+
+@respx.mock
+async def test_add_plan_stop_dedupes_and_can_insert_at_a_position():
+    store, trip, agent = await _plan_with_stores(mocked=True)
+
+    dup = await agent._execute_tool("add_plan_stop", {
+        "stop": {"name": "A", "lat": 21.0, "lon": 106.0},
+    })
+    assert dup["added"] is False and dup["already_present"] is True
+
+    await agent._execute_tool("add_plan_stop", {
+        "stop": {"name": "Mid", "lat": 20.9, "lon": 106.2}, "position": 1,
+    })
+    plan = store.route_plans[trip.id]
+    assert [s.name for s in plan.stops] == ["A", "Mid", "B"]
+
+
+@respx.mock
+async def test_remove_plan_stop_by_name_and_reports_missing():
+    store, trip, agent = await _plan_with_stores(mocked=True)
+
+    result = await agent._execute_tool("remove_plan_stop", {"name": "A"})
+    assert result["removed"] is True and result["removed_stop"] == "A"
+    assert [s.name for s in store.route_plans[trip.id].stops] == ["B"]
+
+    from viettravel.agent.registry import ToolError
+    with pytest.raises(ToolError) as excinfo:
+        await agent._execute_tool("remove_plan_stop", {"name": "Nope"})
+    assert excinfo.value.error_class == "not_found"
+    # The failed removal must not have touched the plan.
+    assert [s.name for s in store.route_plans[trip.id].stops] == ["B"]
+
+
+@respx.mock
+async def test_reorder_keeps_membership_fixed():
+    store, trip, agent = await _plan_with_stores(mocked=True)
+
+    result = await agent._execute_tool(
+        "reorder_plan_stops", {"ordered_names": ["B", "A"]}
+    )
+    assert result["reordered"] is True
+    plan = store.route_plans[trip.id]
+    assert [s.name for s in plan.stops] == ["B", "A"]
+    assert sorted(s.name for s in plan.stops) == ["A", "B"]  # membership intact
+
+    from viettravel.agent.registry import ToolError
+    with pytest.raises(ToolError) as excinfo:
+        await agent._execute_tool("reorder_plan_stops", {"ordered_names": ["B"]})
+    assert excinfo.value.error_class == "validation"
 
 
 async def test_route_plan_tools_need_a_trip():

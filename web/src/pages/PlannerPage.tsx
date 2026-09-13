@@ -17,7 +17,7 @@ import { DestinationSearch } from "../components/planner/DestinationSearch";
 import { OriginPrompt } from "../components/planner/OriginPrompt";
 import { PlannerSummary } from "../components/planner/PlannerSummary";
 import { StopList } from "../components/planner/StopList";
-import { Button, Spinner } from "../components/ui";
+import { Button, Modal, Spinner } from "../components/ui";
 import { useGeolocation } from "../hooks/useGeolocation";
 import { useOfflinePlaces } from "../hooks/useOfflinePlaces";
 import { OfflineQueuedError, apiCreateTrip, fetchRoutePlan, saveRoutePlan } from "../lib/api";
@@ -31,6 +31,12 @@ const DRAFT_KEY = "vt_route_plan_draft";
 const ROUTE_DEBOUNCE_MS = 400;
 
 type SheetTarget = "origin" | "destination" | null;
+
+/** Notices: errors stay until the next action; success/info self-dismiss. */
+interface Notice {
+  text: string;
+  tone: "info" | "error" | "success";
+}
 
 interface Endpoint {
   id: string;
@@ -92,7 +98,23 @@ export function PlannerPage() {
   const [durationMin, setDurationMin] = useState<number | null>(null);
   const [routing, setRouting] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  const noticeTimerRef = useRef<number | null>(null);
+  const showNotice = useCallback((text: string, tone: Notice["tone"] = "info") => {
+    setNotice({ text, tone });
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    if (tone !== "error") {
+      noticeTimerRef.current = window.setTimeout(() => setNotice(null), 3500);
+    }
+  }, []);
+  useEffect(
+    () => () => {
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    },
+    []
+  );
 
   const { origin, destination, stops, corridorKm, optimizeOrder } = draft;
   const patch = useCallback(
@@ -183,7 +205,7 @@ export function PlannerPage() {
         })
         .catch((err) => {
           if (!(err instanceof DOMException && err.name === "AbortError")) {
-            setNotice("Không tính được lộ trình.");
+            showNotice("Không tính được lộ trình. Hãy kiểm tra mạng hoặc thay đổi các điểm dừng.", "error");
           }
         })
         .finally(() => setRouting(false));
@@ -235,7 +257,7 @@ export function PlannerPage() {
         return;
       }
       if (stops.length + 2 >= MAX_ROUTE_STOPS) {
-        setNotice(`Tối đa ${MAX_ROUTE_STOPS - 2} điểm dừng cho một tuyến.`);
+        showNotice(`Tối đa ${MAX_ROUTE_STOPS - 2} điểm dừng cho một tuyến.`, "error");
         return;
       }
       patch({ stops: insertInRouteOrder(place) });
@@ -281,7 +303,16 @@ export function PlannerPage() {
     [pinMode, origin, patch]
   );
 
+  // GPS only fills the origin when the user actually asked for it; a fix that
+  // lands late must never silently replace a place picked by search or pin.
+  const gpsWantedRef = useRef(false);
+  const requestGps = useCallback(() => {
+    gpsWantedRef.current = true;
+    geo.request();
+  }, [geo.request]);
+
   useEffect(() => {
+    if (!gpsWantedRef.current) return;
     if (geo.status === "granted" && geo.lat !== null && geo.lon !== null) {
       patch({
         origin: { id: "gps", name: "Vị trí của bạn", lat: geo.lat, lon: geo.lon },
@@ -332,19 +363,20 @@ export function PlannerPage() {
         }
         navigate(`/planner/${targetId}`, { replace: true });
       }
-      setNotice("Đã lưu lộ trình.");
+      showNotice("Đã lưu lộ trình.", "success");
     } catch (err) {
-      setNotice(
+      showNotice(
         err instanceof OfflineQueuedError
-          ? "Đã lưu offline - sẽ đồng bộ khi có mạng."
-          : "Không lưu được lộ trình."
+          ? "Mất mạng - đã lưu tạm trên máy, sẽ đồng bộ khi có mạng lại."
+          : "Không lưu được lộ trình. Hãy thử lại.",
+        err instanceof OfflineQueuedError ? "success" : "error"
       );
     } finally {
       setSaving(false);
     }
   }, [
     tripId, navigate, origin, destination, stops, geometry, geometrySource,
-    corridorKm, distanceKm, durationMin, optimizeOrder,
+    corridorKm, distanceKm, durationMin, optimizeOrder, showNotice,
   ]);
 
   const handleAskAgent = useCallback(() => {
@@ -453,7 +485,7 @@ export function PlannerPage() {
         {step === "origin" && (
           <OriginPrompt
             geo={geo}
-            onUseGps={geo.request}
+            onUseGps={requestGps}
             onSearch={() => setSheet("origin")}
             onDropPin={() => setPinMode((p) => !p)}
             pinMode={pinMode}
@@ -503,7 +535,7 @@ export function PlannerPage() {
               </span>
               <button
                 type="button"
-                onClick={() => setDraft({ ...EMPTY_DRAFT, corridorKm, optimizeOrder })}
+                onClick={() => setConfirmReset(true)}
                 className="shrink-0 text-xs font-medium text-primary"
               >
                 Đặt lại
@@ -539,8 +571,40 @@ export function PlannerPage() {
         onClose={() => setSheet(null)}
       />
 
+      <Modal open={confirmReset} title="Đặt lại lộ trình?" onClose={() => setConfirmReset(false)}>
+        <p className="text-sm text-gray-600">
+          Xóa điểm đi, điểm đến và {stops.length} điểm dừng đang chọn? Lộ trình đã lưu trên chuyến đi
+          không bị ảnh hưởng cho đến khi bạn lưu lại.
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => setConfirmReset(false)}>
+            Hủy
+          </Button>
+          <Button
+            variant="danger"
+            onClick={() => {
+              setDraft({ ...EMPTY_DRAFT, corridorKm, optimizeOrder });
+              setConfirmReset(false);
+            }}
+          >
+            Đặt lại
+          </Button>
+        </div>
+      </Modal>
+
       {notice && (
-        <p className="bg-surface px-4 py-2 text-center text-xs text-primary-dark">{notice}</p>
+        <p
+          role={notice.tone === "error" ? "alert" : "status"}
+          className={`px-4 py-2 text-center text-xs font-medium ${
+            notice.tone === "error"
+              ? "bg-red-50 text-red-700"
+              : notice.tone === "success"
+                ? "bg-green-50 text-green-700"
+                : "bg-surface text-primary-dark"
+          }`}
+        >
+          {notice.text}
+        </p>
       )}
 
       {step === "stops" && (
@@ -564,14 +628,32 @@ export function PlannerPage() {
   );
 }
 
-/** Re-sort the stop list to match the order OSRM returned. */
+/** Re-sort the stop list to match the order OSRM returned, matching stops by
+ *  position (duplicate place names made name matching mis-rank). */
 function reorderStops(
   current: RouteStopRef[],
-  routed: { name: string; arrival_order: number }[]
+  routed: { name: string; lat: number | null; lon: number | null; arrival_order: number }[]
 ): RouteStopRef[] {
-  const rank = new Map(routed.map((s) => [s.name, s.arrival_order]));
+  const remaining = new Map(current.map((s) => [s.id, s]));
+  const rankById = new Map<string, number>();
+  for (const routedStop of [...routed].sort((a, b) => a.arrival_order - b.arrival_order)) {
+    if (routedStop.lat === null || routedStop.lon === null) continue;
+    let bestId: string | null = null;
+    let bestDist = Infinity;
+    for (const stop of remaining.values()) {
+      const dist = (stop.lat - routedStop.lat) ** 2 + (stop.lon - routedStop.lon) ** 2;
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestId = stop.id;
+      }
+    }
+    if (bestId !== null) {
+      rankById.set(bestId, routedStop.arrival_order);
+      remaining.delete(bestId);
+    }
+  }
   const next = [...current].sort(
-    (a, b) => (rank.get(a.name) ?? 0) - (rank.get(b.name) ?? 0)
+    (a, b) => (rankById.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rankById.get(b.id) ?? Number.MAX_SAFE_INTEGER)
   );
   const unchanged = next.every((s, i) => s.id === current[i]?.id);
   // Returning the same array keeps the routing effect from looping.

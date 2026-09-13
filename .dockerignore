@@ -18,6 +18,4 @@ src/viettravel/data/places
 
 # Not needed inside the API image
 tests
-scripts
 data
-supabase

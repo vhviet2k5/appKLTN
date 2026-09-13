@@ -1,18 +1,27 @@
+import { useState } from "react";
 import { LogOut, MessageCircle, Plane } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { Tooltip } from "../ui";
+import { Button, Modal, Tooltip } from "../ui";
 import { useAuth } from "../../context/AuthContext";
 
 export function AppBar({ title }: { title?: string }) {
-  const { session, signOut } = useAuth();
+  const { user, signOut } = useAuth();
   const navigate = useNavigate();
+  const [confirming, setConfirming] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const email = user?.email ?? "";
 
   const handleSignOut = async () => {
-    await signOut();
-    navigate("/login");
+    setSigningOut(true);
+    try {
+      await signOut();
+      navigate("/login");
+    } finally {
+      setSigningOut(false);
+      setConfirming(false);
+    }
   };
-
-  const email = session?.user.email ?? "";
 
   return (
     <header className="flex items-center justify-between border-b border-blue-100 bg-white px-4 py-3">
@@ -33,10 +42,10 @@ export function AppBar({ title }: { title?: string }) {
           </button>
         </Tooltip>
         {email && (
-          <Tooltip label={email}>
+          <Tooltip label={`Đăng xuất (${email})`}>
             <button
-              onClick={handleSignOut}
-              aria-label={`Sign out ${email}`}
+              onClick={() => setConfirming(true)}
+              aria-label="Đăng xuất"
               className="rounded-full p-2 text-gray-400 hover:bg-blue-50 hover:text-primary"
             >
               <LogOut className="size-5" />
@@ -44,7 +53,17 @@ export function AppBar({ title }: { title?: string }) {
           </Tooltip>
         )}
       </div>
+      <Modal open={confirming} title="Đăng xuất?" onClose={() => setConfirming(false)}>
+        <p className="text-sm text-gray-600">Kế hoạch đã lưu vẫn còn trên máy chủ. Đăng xuất lại bất cứ lúc nào cũng được.</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="ghost" onClick={() => setConfirming(false)}>
+            Ở lại
+          </Button>
+          <Button variant="danger" loading={signingOut} onClick={() => void handleSignOut()}>
+            Đăng xuất
+          </Button>
+        </div>
+      </Modal>
     </header>
   );
 }
-

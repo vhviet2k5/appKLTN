@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from viettravel.storage.models import RoutePlan, RouteStopRef
-from viettravel.storage.supabase_repo import SupabaseRepository
+from viettravel.storage.sqlite_repo import SQLiteRepository
 
 from .deps import RequestUser, get_request_user
 
@@ -30,11 +30,11 @@ class RoutePlanBody(BaseModel):
     optimize_order: bool = False
 
 
-def _repo(user: RequestUser) -> SupabaseRepository:
-    return SupabaseRepository(user.access_token)
+def _repo(user: RequestUser) -> SQLiteRepository:
+    return SQLiteRepository(user.user_id)
 
 
-async def _trip_or_404(repo: SupabaseRepository, trip_id: str) -> None:
+async def _trip_or_404(repo: SQLiteRepository, trip_id: str) -> None:
     if await repo.get_trip(trip_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Trip not found")
 
