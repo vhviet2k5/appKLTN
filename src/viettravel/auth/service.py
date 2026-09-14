@@ -16,6 +16,7 @@ import uuid
 from dataclasses import dataclass
 from contextlib import closing
 
+from viettravel.config import get_settings
 from viettravel.storage.sqlite_repo import connect
 
 TOKEN_TTL_SECONDS = 30 * 24 * 3600.0
@@ -36,6 +37,12 @@ class AuthError(Exception):
 class LocalUser:
     id: str
     email: str
+    is_admin: bool = False
+
+
+def _admin_emails() -> set[str]:
+    raw = get_settings().admin_emails
+    return {entry.strip().lower() for entry in raw.split(",") if entry.strip()}
 
 
 def _hash_password(password: str, salt: bytes | None = None) -> str:
@@ -76,22 +83,33 @@ def _validate_credentials(email: str, password: str) -> None:
         raise AuthError(f"Password must be at least {_MIN_PASSWORD_LEN} characters.")
 
 
+def _first_account_is_admin() -> bool:
+    """No admin exists yet -> the very first account bootstraps one."""
+    with closing(connect()) as conn:
+        count = conn.execute(
+            "select count(*) from users where is_admin = 1"
+        ).fetchone()[0]
+    return count == 0
+
+
 def register(email: str, password: str) -> tuple[LocalUser, str]:
     """Create the account and log the user in; returns (user, token)."""
     _validate_credentials(email, password)
     email = email.strip().lower()
     user_id = uuid.uuid4().hex
+    is_admin = email in _admin_emails() or _first_account_is_admin()
     try:
         with closing(connect()) as conn, conn:
             conn.execute(
-                "insert into users (id, email, password_hash, created_at) values (?, ?, ?, ?)",
-                (user_id, email, _hash_password(password), time.time()),
+                "insert into users (id, email, password_hash, is_admin, created_at) "
+                "values (?, ?, ?, ?, ?)",
+                (user_id, email, _hash_password(password), int(is_admin), time.time()),
             )
     except Exception as exc:  # noqa: BLE001 - sqlite3.IntegrityError unique
         if "unique" in str(exc).lower():
             raise AuthError("An account with this email already exists.", 409) from exc
         raise
-    return LocalUser(id=user_id, email=email), _issue_token(user_id)
+    return LocalUser(id=user_id, email=email, is_admin=is_admin), _issue_token(user_id)
 
 
 def login(email: str, password: str) -> tuple[LocalUser, str]:
@@ -99,11 +117,14 @@ def login(email: str, password: str) -> tuple[LocalUser, str]:
     email = email.strip().lower()
     with closing(connect()) as conn:
         row = conn.execute(
-            "select id, email, password_hash from users where email = ?", (email,)
+            "select id, email, password_hash, is_admin from users where email = ?", (email,)
         ).fetchone()
     if row is None or not _verify_password(password, row["password_hash"]):
         raise AuthError("Incorrect email or password.", 401)
-    return LocalUser(id=row["id"], email=row["email"]), _issue_token(row["id"])
+    return (
+        LocalUser(id=row["id"], email=row["email"], is_admin=bool(row["is_admin"])),
+        _issue_token(row["id"]),
+    )
 
 
 def user_for_token(token: str) -> LocalUser | None:
@@ -113,13 +134,18 @@ def user_for_token(token: str) -> LocalUser | None:
     with closing(connect()) as conn:
         row = conn.execute(
             """
-            select u.id, u.email from auth_tokens t
+            select u.id, u.email, u.is_admin from auth_tokens t
             join users u on u.id = t.user_id
             where t.token = ? and t.expires_at > ?
             """,
             (token, time.time()),
         ).fetchone()
-    return LocalUser(id=row["id"], email=row["email"]) if row else None
+    if row is None:
+        return None
+    # An email promoted via ADMIN_EMAILS after registering gains admin on the
+    # next token check without needing to re-register.
+    is_admin = bool(row["is_admin"]) or row["email"] in _admin_emails()
+    return LocalUser(id=row["id"], email=row["email"], is_admin=is_admin)
 
 
 def revoke_token(token: str) -> None:

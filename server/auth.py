@@ -35,7 +35,10 @@ def register(body: Credentials) -> TokenResponse:
         user, token = service.register(body.email, body.password)
     except AuthError as exc:
         raise HTTPException(exc.status, exc.message)
-    return TokenResponse(access_token=token, user={"id": user.id, "email": user.email})
+    return TokenResponse(
+        access_token=token,
+        user={"id": user.id, "email": user.email, "is_admin": user.is_admin},
+    )
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -44,7 +47,10 @@ def login(body: Credentials) -> TokenResponse:
         user, token = service.login(body.email, body.password)
     except AuthError as exc:
         raise HTTPException(exc.status, exc.message)
-    return TokenResponse(access_token=token, user={"id": user.id, "email": user.email})
+    return TokenResponse(
+        access_token=token,
+        user={"id": user.id, "email": user.email, "is_admin": user.is_admin},
+    )
 
 
 @router.post("/logout")
@@ -58,4 +64,4 @@ def me(user: RequestUser = Depends(get_request_user)) -> dict:
     account = service.user_for_token(user.access_token)
     if account is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token")
-    return {"id": account.id, "email": account.email}
+    return {"id": account.id, "email": account.email, "is_admin": account.is_admin}

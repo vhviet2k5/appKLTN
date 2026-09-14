@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Marker, Popup, useMapEvents } from "react-leaflet";
 import type { Place } from "../../lib/types";
-import { kindLabel, placeIcon, type MarkerRole } from "./markers";
+import { placeIcon, type MarkerRole } from "./markers";
 
 /** Hard cap on rendered pins. Leaflet slows to a crawl well before the
  *  catalog's few thousand places, and a wall of pins is unreadable anyway. */
@@ -14,18 +14,20 @@ export interface MarkerPlace extends Place {
 interface PlaceMarkersProps<T extends MarkerPlace> {
   places: T[];
   selectedIds: Set<string>;
-  onToggle: (place: T) => void;
+  /** Tapping a pin opens the detail bottom sheet; adding/removing a stop
+   *  happens there (or in the stop list), not on the raw pin. */
+  onSelect: (place: T) => void;
   /** Order shown on selected pins, keyed by place id. */
   orderById?: Map<string, number>;
 }
 
 /** Corridor places, filtered to the viewport so the map stays responsive.
  *  Generic so callers keep whatever extra fields they carry (route distance,
- *  progress) through the toggle callback. */
+ *  progress) through the select callback. */
 export function PlaceMarkers<T extends MarkerPlace>({
   places,
   selectedIds,
-  onToggle,
+  onSelect,
   orderById,
 }: PlaceMarkersProps<T>) {
   const [viewport, setViewport] = useState(0);
@@ -60,29 +62,11 @@ export function PlaceMarkers<T extends MarkerPlace>({
           <Marker
             key={place.id}
             position={[place.lat, place.lon]}
-            icon={placeIcon(role, label)}
-            eventHandlers={{ click: () => onToggle(place) }}
+            icon={placeIcon(role, label, place.name)}
+            eventHandlers={{ click: () => onSelect(place) }}
             zIndexOffset={isSelected ? 500 : 0}
-          >
-            <Popup>
-              <div className="text-xs">
-                <p className="font-semibold text-gray-900">{place.name}</p>
-                <p className="text-gray-500">{kindLabel(place.kind)}</p>
-                {place.distance_from_route_km != null && (
-                  <p className="text-gray-500">
-                    Cách tuyến {place.distance_from_route_km.toFixed(1)} km
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onToggle(place)}
-                  className="mt-1 font-medium text-primary underline"
-                >
-                  {isSelected ? "Bỏ khỏi lộ trình" : "Thêm vào lộ trình"}
-                </button>
-              </div>
-            </Popup>
-          </Marker>
+            alt={place.name}
+          />
         );
       })}
     </>

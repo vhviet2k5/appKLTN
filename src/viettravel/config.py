@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     # SQLite database file (created automatically on first use).
     database_path: str = "data/viettravel.db"
 
+    # Comma-separated emails granted admin rights (destination admin page).
+    # The first account ever registered also becomes admin automatically.
+    admin_emails: str = ""
+
     app_lang: str = "vi"
 
 

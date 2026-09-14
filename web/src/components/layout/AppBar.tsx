@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { LogOut, MessageCircle, Plane } from "lucide-react";
+import { LogOut, MessageCircle, Plane, Shield } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Button, Modal, Tooltip } from "../ui";
 import { useAuth } from "../../context/AuthContext";
@@ -32,6 +32,17 @@ export function AppBar({ title }: { title?: string }) {
         <h1 className="text-base font-bold text-primary-dark">{title ?? "VietTravel"}</h1>
       </div>
       <div className="flex items-center gap-1">
+        {user?.is_admin && (
+          <Tooltip label="Quản trị địa điểm">
+            <button
+              onClick={() => navigate("/admin")}
+              aria-label="Quản trị địa điểm"
+              className="rounded-full p-2 text-gray-400 hover:bg-blue-50 hover:text-primary"
+            >
+              <Shield className="size-5" />
+            </button>
+          </Tooltip>
+        )}
         <Tooltip label="Trò chuyện với trợ lý">
           <button
             onClick={() => navigate("/chat")}

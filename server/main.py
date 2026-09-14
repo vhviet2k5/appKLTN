@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .auth import router as auth_router
 from .chat import router as chat_router
 from .places import router as places_router
+from .places_admin import router as places_admin_router
 from .route_plans import router as route_plans_router
 from .trips import router as trips_router
 
@@ -25,6 +26,7 @@ def create_app() -> FastAPI:
     app.include_router(chat_router)
     app.include_router(trips_router)
     app.include_router(places_router)
+    app.include_router(places_admin_router)
     app.include_router(route_plans_router)
 
     @app.get("/api/health")

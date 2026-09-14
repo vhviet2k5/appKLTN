@@ -4,10 +4,14 @@
 import { clearToken, getToken } from "./auth";
 import { API_URL } from "./config";
 import type {
+  AdminPlaceRow,
   ChatEvent,
   ChatSessionMeta,
   ChatTranscriptMessage,
   ExpenseRow,
+  Place,
+  PlaceMeta,
+  PlacesManifest,
   PlanRow,
   RoutePlan,
   TripDetail,
@@ -387,3 +391,103 @@ export class OfflineQueuedError extends Error {
 }
 
 export { flushOutbox, loadOutbox, removeOffline };
+
+// ------------------------------------------------------- place metadata (admin)
+
+/** Admin-curated images/tags/description for catalog places, keyed by place
+ *  id. Only ids that actually have metadata come back. */
+export async function fetchPlacesMeta(
+  ids: string[]
+): Promise<Record<string, PlaceMeta>> {
+  if (ids.length === 0) return {};
+  const data = await rest<{ meta: Record<string, PlaceMeta> }>(
+    "GET",
+    `/api/places/meta?ids=${encodeURIComponent(ids.slice(0, 300).join(","))}`
+  );
+  return data.meta;
+}
+
+export interface TagCount {
+  tag: string;
+  count: number;
+}
+
+/** Distinct admin tags - the destination picker's extra filter chips. */
+export function fetchPlaceTags(): Promise<TagCount[]> {
+  return rest<{ tags: TagCount[] }>("GET", "/api/places/tags").then((d) => d.tags);
+}
+
+/** Catalog places carrying an admin tag, optionally name-filtered. */
+export function fetchPlacesByTag(
+  tag: string,
+  q = "",
+  limit = 30
+): Promise<Place[]> {
+  const params = new URLSearchParams({ tag, q, limit: String(limit) });
+  return rest<{ places: Place[] }>("GET", `/api/places/by-tag?${params}`).then(
+    (d) => d.places
+  );
+}
+
+export function fetchPlacesManifest(): Promise<PlacesManifest> {
+  return rest<PlacesManifest>("GET", "/api/places/manifest");
+}
+
+// ------------------------------------------------------------ image policy
+
+export interface PlaceSettings {
+  require_images: boolean;
+}
+
+/** Admin-controlled place policy (see the /admin toggle). */
+export function fetchPlaceSettings(): Promise<PlaceSettings> {
+  return rest<PlaceSettings>("GET", "/api/places/settings");
+}
+
+/** Ids of places that can show at least one photo (dataset or curated). */
+export async function fetchPlacesWithImages(): Promise<Set<string>> {
+  const data = await rest<{ ids: string[] }>("GET", "/api/places/with-images");
+  return new Set(data.ids);
+}
+
+// ------------------------------------------------------------- admin only
+
+export interface AdminPlaceListParams {
+  q?: string;
+  province?: string;
+  kind?: string;
+  tag?: string;
+  limit?: number;
+}
+
+export async function adminListPlaces(
+  params: AdminPlaceListParams
+): Promise<AdminPlaceRow[]> {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value) search.set(key, String(value));
+  }
+  const data = await rest<{ places: AdminPlaceRow[] }>(
+    "GET",
+    `/api/admin/places?${search}`
+  );
+  return data.places;
+}
+
+export function adminSavePlaceMeta(
+  placeId: string,
+  meta: PlaceMeta
+): Promise<PlaceMeta> {
+  return rest<{ meta: PlaceMeta }>(
+    "PUT",
+    `/api/admin/places/${encodeURIComponent(placeId)}/meta`,
+    meta
+  ).then((d) => d.meta);
+}
+
+/** Flip an app-wide place policy setting (admin only). */
+export function adminSavePlaceSettings(
+  settings: PlaceSettings
+): Promise<PlaceSettings> {
+  return rest<PlaceSettings>("PUT", "/api/admin/settings", settings);
+}

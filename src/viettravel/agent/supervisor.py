@@ -69,7 +69,7 @@ from viettravel.config import get_settings
 from viettravel.i18n.translate import t
 from viettravel.llm.client import get_llm
 from viettravel.llm.gateway import BudgetExceeded, CircuitOpen, get_gateway
-from viettravel.places import catalog
+from viettravel.places import catalog, meta_store
 from viettravel.places.geo import places_within_corridor
 from viettravel.planner.verdict import combine_verdict
 from viettravel.protocol.events import (
@@ -568,12 +568,26 @@ class SupervisorAgent:
             options.append({"value": p["name"], "label": label})
         return options
 
+    @staticmethod
+    def _apply_image_policy(places: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The admin toggle "only use destinations that have an image".
+
+        Applied to catalog results only - the live-OSM fallback has no image
+        data and ids, so filtering it would empty it every time.
+        """
+        if not meta_store.require_images_enabled():
+            return places
+        imaged = meta_store.ids_with_images()
+        return [p for p in places if p.get("id") in imaged]
+
     async def _tool_search_places(self, args: dict[str, Any]) -> dict[str, Any]:
-        places = catalog.search_places(
-            args.get("query", ""),
-            province=args.get("province"),
-            kind=args.get("kind"),
-            limit=int(args.get("limit", 8)),
+        places = self._apply_image_policy(
+            catalog.search_places(
+                args.get("query", ""),
+                province=args.get("province"),
+                kind=args.get("kind"),
+                limit=int(args.get("limit", 8)),
+            )
         )
         source = "catalog"
         note = ""
@@ -606,9 +620,11 @@ class SupervisorAgent:
 
         corridor_km = float(args.get("corridor_km", 15))
         polyline = [(lat, lon) for lat, lon in route["geometry"]]
-        nearby = places_within_corridor(
-            polyline, catalog.all_places(), corridor_km=corridor_km,
-            limit=int(args.get("limit", 15)),
+        nearby = self._apply_image_policy(
+            places_within_corridor(
+                polyline, catalog.all_places(), corridor_km=corridor_km,
+                limit=int(args.get("limit", 15)),
+            )
         )
         # Along a road, "in the order you meet them" beats "nearest to the road".
         nearby.sort(key=lambda p: p["route_progress"])

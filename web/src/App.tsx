@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes, useLocation, useNavigate } from "react-ro
 import { AuthGuard } from "./components/layout/AuthGuard";
 import { SyncIndicator } from "./components/layout/SyncIndicator";
 import { AuthProvider } from "./context/AuthContext";
+import { AdminPage } from "./pages/AdminPage";
 import { ChatPage } from "./pages/ChatPage";
 import { CreatePlanPage } from "./pages/CreatePlanPage";
 import { HomePage } from "./pages/HomePage";
@@ -37,7 +38,9 @@ export default function App() {
 
   return (
     <AuthProvider>
-      <div className="relative mx-auto h-full max-w-md bg-white pt-[env(safe-area-inset-top)] shadow-xl sm:max-w-lg md:max-w-2xl">
+      {/* Full-bleed on phones; the centered phone-frame column only exists
+          from the md breakpoint up (real desktop windows). */}
+      <div className="relative mx-auto h-full bg-white pt-[env(safe-area-inset-top)] shadow-xl md:max-w-2xl">
         <SyncIndicator />
         <BrowserRouter>
           <SessionExpiryHandler />
@@ -51,6 +54,7 @@ export default function App() {
               <Route path="/create" element={<CreatePlanPage />} />
               <Route path="/planner/:tripId?" element={<PlannerPage />} />
               <Route path="/chat/:tripId?" element={<ChatPage />} />
+              <Route path="/admin" element={<AdminPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />
           </Routes>

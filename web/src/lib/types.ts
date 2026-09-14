@@ -301,6 +301,33 @@ export interface CompactPlace {
   s: number;
 }
 
+/** Admin-curated extras for a catalog place (GET /api/places/meta).
+ *  Places without a metadata row simply get this default. */
+export interface PlaceMeta {
+  description: string;
+  tags: string[];
+  images: string[];
+}
+
+export const EMPTY_PLACE_META: PlaceMeta = { description: "", tags: [], images: [] };
+
+/** One row of GET /api/admin/places: a catalog place merged with its meta
+ *  plus the dataset's own OSM fields the admin can prefill from. */
+export interface AdminPlaceRow {
+  id: string;
+  name: string;
+  name_en: string;
+  lat: number;
+  lon: number;
+  kind: string;
+  popularity: number;
+  province: string;
+  meta: PlaceMeta;
+  catalog_description: string;
+  catalog_image: string;
+  website: string;
+}
+
 // ------------------------------------------------------- manual route plans
 
 export interface RouteStopRef {

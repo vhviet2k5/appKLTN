@@ -10,6 +10,7 @@ import {
   VIETNAM_CENTER,
   VIETNAM_ZOOM,
 } from "../components/map/MapView";
+import { PlaceDetailSheet } from "../components/map/PlaceDetailSheet";
 import { EndpointMarker, PlaceMarkers } from "../components/map/PlaceMarkers";
 import { RouteLine } from "../components/map/RouteLine";
 import { CorridorSlider } from "../components/planner/CorridorSlider";
@@ -19,10 +20,19 @@ import { PlannerSummary } from "../components/planner/PlannerSummary";
 import { StopList } from "../components/planner/StopList";
 import { Button, Modal, Spinner } from "../components/ui";
 import { useGeolocation } from "../hooks/useGeolocation";
+import { useImageFilter } from "../hooks/useImageFilter";
 import { useOfflinePlaces } from "../hooks/useOfflinePlaces";
-import { OfflineQueuedError, apiCreateTrip, fetchRoutePlan, saveRoutePlan } from "../lib/api";
-import { boundsOf, placesWithinCorridor, type CorridorPlace } from "../lib/geo";
+import {
+  OfflineQueuedError,
+  apiCreateTrip,
+  fetchPlacesByTag,
+  fetchRoutePlan,
+  saveRoutePlan,
+} from "../lib/api";
+import { boundsOf, normalizeText, placesWithinCorridor, type CorridorPlace } from "../lib/geo";
 import type { SearchHit } from "../lib/placesDb";
+import { KIND_LABEL } from "../components/map/markers";
+import type { Place } from "../lib/types";
 import { MAX_ROUTE_STOPS, fetchRoute, type RoutePoint } from "../lib/routing";
 import type { GeometrySource, LatLon, RouteStopRef } from "../lib/types";
 
@@ -86,11 +96,22 @@ export function PlannerPage() {
   const navigate = useNavigate();
   const geo = useGeolocation();
   const catalog = useOfflinePlaces();
+  const imageFilter = useImageFilter();
+
+  // Admin toggle "only use destinations that have an image": drops imageless
+  // places from the map candidates, the picker search and the kind chips.
+  // Province hits stay - they are area anchors, not destinations themselves.
+  const allowPlace = useCallback(
+    (id: string) =>
+      !imageFilter.enabled || (imageFilter.ids !== null && imageFilter.ids.has(id)),
+    [imageFilter]
+  );
 
   // Opening a specific trip must not inherit an unrelated draft from the Map
   // tab; the saved plan is fetched below.
   const [draft, setDraft] = useState<DraftState>(() => (tripId ? EMPTY_DRAFT : readDraft()));
   const [sheet, setSheet] = useState<SheetTarget>(null);
+  const [detail, setDetail] = useState<CorridorPlace | null>(null);
   const [pinMode, setPinMode] = useState(false);
   const [geometry, setGeometry] = useState<LatLon[]>([]);
   const [geometrySource, setGeometrySource] = useState<GeometrySource>("osrm");
@@ -218,8 +239,15 @@ export function PlannerPage() {
 
   const candidates = useMemo<CorridorPlace[]>(() => {
     if (geometry.length < 2 || !catalog.ready) return [];
-    return placesWithinCorridor(geometry, catalog.places, corridorKm, 120);
-  }, [geometry, catalog.places, catalog.ready, corridorKm]);
+    // Filter before the corridor scan so imaged places just past the cap of
+    // 120 still make the cut.
+    return placesWithinCorridor(
+      geometry,
+      imageFilter.enabled ? catalog.places.filter((p) => allowPlace(p.id)) : catalog.places,
+      corridorKm,
+      120
+    );
+  }, [geometry, catalog.places, catalog.ready, corridorKm, imageFilter.enabled, allowPlace]);
 
   const selectedIds = useMemo(() => new Set(stops.map((s) => s.id)), [stops]);
   const orderById = useMemo(
@@ -286,6 +314,54 @@ export function PlannerPage() {
       setSheet(null);
     },
     [sheet, patch]
+  );
+
+  /** Tag browsing for the destination sheet: catalog kinds are filtered from
+   *  the in-memory catalog (works offline); admin tags resolve on the server
+   *  (already image-filtered there when the policy is on). */
+  const browseTag = useCallback(
+    async (tag: string, query: string, limit = 30): Promise<SearchHit[]> => {
+      const toHit = (place: Place): SearchHit => ({
+        kind: "place",
+        id: place.id,
+        name: place.name,
+        subtitle: catalog.provinceById.get(place.province_id)?.name ?? place.province_id,
+        lat: place.lat,
+        lon: place.lon,
+        place,
+        score: place.popularity / 10,
+      });
+
+      if (KIND_LABEL[tag] !== undefined) {
+        const needle = normalizeText(query);
+        return catalog.places
+          .filter(
+            (p) =>
+              p.kind === tag &&
+              allowPlace(p.id) &&
+              (!needle || normalizeText(p.name).includes(needle))
+          )
+          .sort((a, b) => b.popularity - a.popularity)
+          .slice(0, limit)
+          .map(toHit);
+      }
+      try {
+        return (await fetchPlacesByTag(tag, query, limit)).map(toHit);
+      } catch {
+        return [];
+      }
+    },
+    [catalog, allowPlace]
+  );
+
+  /** Same search as the catalog's, minus imageless places when the admin's
+   *  image-only policy is on. */
+  const searchForSheet = useCallback(
+    (query: string, limit?: number) =>
+      catalog
+        .search(query, limit)
+        .filter((hit) => hit.kind === "province" || allowPlace(hit.id)),
+    [catalog, allowPlace]
   );
 
   const handleMapClick = useCallback(
@@ -453,7 +529,7 @@ export function PlannerPage() {
           <PlaceMarkers
             places={candidates}
             selectedIds={selectedIds}
-            onToggle={toggleStop}
+            onSelect={setDetail}
             orderById={orderById}
           />
           {origin && (
@@ -566,9 +642,33 @@ export function PlannerPage() {
       <DestinationSearch
         open={sheet !== null}
         title={sheet === "origin" ? "Tìm điểm xuất phát" : "Tìm điểm đến"}
-        search={catalog.search}
+        search={searchForSheet}
+        browseTag={browseTag}
         onPick={handlePick}
         onClose={() => setSheet(null)}
+      />
+
+      <PlaceDetailSheet
+        place={
+          detail
+            ? {
+                ...detail,
+                province: catalog.provinceById.get(detail.province_id)?.name,
+              }
+            : null
+        }
+        onClose={() => setDetail(null)}
+        action={
+          detail
+            ? {
+                label: selectedIds.has(detail.id) ? "Bỏ khỏi lộ trình" : "Thêm vào lộ trình",
+                selected: selectedIds.has(detail.id),
+                // Toggling from the sheet keeps it open so the button flips in
+                // place and the user can undo a miscall immediately.
+                onClick: () => toggleStop(detail),
+              }
+            : undefined
+        }
       />
 
       <Modal open={confirmReset} title="Đặt lại lộ trình?" onClose={() => setConfirmReset(false)}>

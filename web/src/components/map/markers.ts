@@ -31,15 +31,18 @@ const ROLE_SIZE: Record<MarkerRole, number> = {
 /** Cached because Leaflet re-creates markers on every render pass. */
 const cache = new Map<string, L.DivIcon>();
 
-export function placeIcon(role: MarkerRole, label = ""): L.DivIcon {
-  const key = `${role}:${label}`;
+export function placeIcon(role: MarkerRole, label = "", title = ""): L.DivIcon {
+  const key = `${role}:${label}:${title}`;
   const hit = cache.get(key);
   if (hit) return hit;
 
   const size = ROLE_SIZE[role];
+  // `title` doubles as a hover tooltip and the only way to tell the unnamed
+  // circular pins apart (they carry no text).
+  const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
   const icon = L.divIcon({
     className: "", // suppress Leaflet's own styling
-    html: `<div class="${ROLE_CLASS[role]}">${escapeHtml(label)}</div>`,
+    html: `<div class="${ROLE_CLASS[role]}"${titleAttr}>${escapeHtml(label)}</div>`,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
     popupAnchor: [0, -size / 2],

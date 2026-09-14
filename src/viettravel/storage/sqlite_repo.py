@@ -32,6 +32,7 @@ create table if not exists users (
     id text primary key,
     email text not null unique,
     password_hash text not null,
+    is_admin integer not null default 0,
     created_at real not null
 );
 create table if not exists auth_tokens (
@@ -120,9 +121,37 @@ create table if not exists approval_log (
     decided_at real
 );
 create index if not exists idx_approvals_session on approval_log(user_id, session_id);
+create table if not exists place_meta (
+    -- Admin-curated extras for catalog places: images, tags, description.
+    -- Global content shared by every account, so unlike the tables above
+    -- there is no user_id here.
+    place_id text primary key,
+    description text not null default '',
+    tags text not null default '[]',
+    images text not null default '[]',
+    updated_at real not null,
+    updated_by text not null default ''
+);
+create table if not exists app_settings (
+    -- Admin-controlled runtime settings (see get_setting/set_setting).
+    key text primary key,
+    value text not null
+);
 """
 
 _initialized = False
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Lightweight migrations for databases created before a column existed.
+
+    `create table if not exists` cannot add columns to an existing table, and
+    this project deliberately has no migration files - so new columns land
+    here as idempotent ALTERs.
+    """
+    user_columns = {row["name"] for row in conn.execute("pragma table_info(users)")}
+    if "is_admin" not in user_columns:
+        conn.execute("alter table users add column is_admin integer not null default 0")
 
 
 def db_path() -> Path:
@@ -140,9 +169,28 @@ def connect() -> sqlite3.Connection:
     conn.execute("pragma foreign_keys = on")
     if not _initialized:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         conn.commit()
         _initialized = True
     return conn
+
+
+def get_setting(key: str, default: str = "") -> str:
+    """Read one app-wide setting (table app_settings)."""
+    with closing(connect()) as conn:
+        row = conn.execute(
+            "select value from app_settings where key = ?", (key,)
+        ).fetchone()
+    return row["value"] if row else default
+
+
+def set_setting(key: str, value: str) -> None:
+    with closing(connect()) as conn, conn:
+        conn.execute(
+            "insert into app_settings (key, value) values (?, ?) "
+            "on conflict(key) do update set value = excluded.value",
+            (key, value),
+        )
 
 
 def _trip_from_row(r: sqlite3.Row) -> Trip:

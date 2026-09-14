@@ -42,3 +42,15 @@ body {
 .leaflet-bottom {
   z-index: 400;
 }
+
+/* Bottom sheet entrance (PlaceDetailSheet): a short slide-up, no library. */
+@keyframes sheet-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0.4;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}

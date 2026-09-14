@@ -9,6 +9,8 @@ const TOKEN_KEY = "vt_token";
 export interface AuthUser {
   id: string;
   email: string;
+  /** Present from /api/auth/me onward; gates the /admin page. */
+  is_admin?: boolean;
 }
 
 interface TokenResponse {
