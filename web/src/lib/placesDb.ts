@@ -101,7 +101,11 @@ function expand(row: CompactPlace): Place {
 
 async function fetchJson<T>(path: string): Promise<T> {
   const resp = await fetch(`${DATA_BASE}/${path}`, { cache: "no-cache" });
-  if (!resp.ok) {
+  // nginx/Vite answer a missing dataset file with the SPA's index.html and
+  // HTTP 200, so ok alone proves nothing - parsing that HTML surfaces as the
+  // cryptic "Unexpected token '<'" instead of the actionable message below.
+  const isJson = (resp.headers.get("content-type") ?? "").includes("json");
+  if (!resp.ok || !isJson) {
     throw new CatalogError(
       resp.status === 404
         ? `Chưa có dữ liệu địa điểm (${path}). Chạy scripts/build_places_dataset.py.`

@@ -96,6 +96,20 @@ Run it once:
 It is deliberately slow: Overpass is a shared free service, so requests are
 sequential and spaced out. Leave it running, or crawl a few provinces at a time.
 
+Need the app running right now? A provinces-only catalog takes seconds and no
+network (province search and routing work; place results grow as provinces are
+crawled):
+
+```bash
+.venv\Scripts\python scripts/build_places_dataset.py --write-only   # instant, rebuilds from checkpoints
+```
+
+Until a dataset exists, the map planner shows a missing-dataset message with a
+retry button; chat, trips and auth work regardless. Already built the dataset
+on another machine? Copying both `src/viettravel/data/places/` and
+`web/public/data/places/` over works too - the compose bind mounts pick it up
+without a rebuild.
+
 It writes `src/viettravel/data/places/` (read by the agent and the API) and
 mirrors it to `web/public/data/places/` (downloaded once by the browser into
 IndexedDB, then usable offline). Interrupted runs resume with `--resume`; a
