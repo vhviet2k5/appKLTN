@@ -24,8 +24,7 @@ web/dist/
 web/.env
 web/*.tsbuildinfo
 
-# Places dataset: generated from OpenStreetMap by scripts/build_places_dataset.py.
-# The curated seed (data/seed/) IS committed; the crawl output is not.
+# Crawl checkpoints (resumable dataset builds). The generated places dataset
+# itself IS committed so a fresh clone works without the 1-2 h Overpass crawl;
+# refresh it with scripts/build_places_dataset.py.
 .cache/
-src/viettravel/data/places/
-web/public/data/places/
